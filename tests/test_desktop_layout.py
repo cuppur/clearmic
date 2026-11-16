@@ -1,7 +1,7 @@
 import unittest
 
 from muter.desktop_ui import CLOSING_MARKS, wrap_text
-from muter.window_dpi import fit_window
+from muter.window_dpi import DEFAULT_SIZE, MINIMUM_SIZE, fit_window
 
 
 class CharacterFont:
@@ -12,10 +12,10 @@ class DesktopLayoutTests(unittest.TestCase):
     def test_unconstrained_sizes_are_logical_pixels(self):
         for dpi in (96, 120, 144, 192, 240):
             with self.subTest(dpi=dpi):
-                scale, minimum, initial = fit_window(dpi, (0, 0, 3840, 2070))
+                scale, minimum, initial = fit_window(dpi, (0, 0, 3840, 2400))
                 self.assertEqual(scale, dpi / 96)
-                self.assertEqual(minimum, (round(780 * scale), round(552 * scale)))
-                self.assertEqual(initial, (round(780 * scale), round(552 * scale)))
+                self.assertEqual(minimum, tuple(round(value * scale) for value in MINIMUM_SIZE))
+                self.assertEqual(initial, tuple(round(value * scale) for value in DEFAULT_SIZE))
 
     def test_small_work_area_fits_startup_and_minimum(self):
         scale, minimum, initial = fit_window(240, (-1920, 0, 0, 980))

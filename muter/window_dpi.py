@@ -3,8 +3,8 @@
 import ctypes
 from ctypes import wintypes
 
-DEFAULT_SIZE = (780, 552)
-MINIMUM_SIZE = DEFAULT_SIZE
+DEFAULT_SIZE = (1040, 760)
+MINIMUM_SIZE = (780, 600)
 BASE_DPI = 96
 
 

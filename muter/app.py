@@ -24,10 +24,12 @@ from .desktop_ui import DesktopUI
 from .window_dpi import enable_per_monitor_dpi
 
 AMBIENT, ISOLATION, STRONG, FULL_PRECISION = "环境降噪", "人声隔离", "加强人声隔离", "人声隔离 · FP32"
+FOCUS = "声纹复核（实验）"
 MODE_DESCRIPTIONS = {
     AMBIENT: "压低风扇、键盘等环境声，无需声音样本。",
-    ISOLATION: "用本人声音样本区分说话人，适合日常会议。",
-    STRONG: "加强对旁人和电视人声的抑制，增加处理延迟。",
+    ISOLATION: "按本人声纹提取语音，减少旁人聊天与电视人声。",
+    FOCUS: "提取后再核对声纹，最多额外压低约 6 dB；增加约 160 ms 前视，轻声可能受影响。",
+    STRONG: "本人停顿时进一步压低漏音；延迟更高，轻声可能受影响。",
     FULL_PRECISION: "以全精度运行人声隔离，可用于听感对比。",
 }
 
@@ -72,18 +74,19 @@ class App(DesktopUI, tk.Tk):
         self.output_var = tk.StringVar()
         self.quality_var = tk.StringVar(value=AMBIENT)
         self.mode_hint = tk.StringVar(value=MODE_DESCRIPTIONS[AMBIENT])
-        self.voice_summary = tk.StringVar()
+        self.voice_summary_var = tk.StringVar()
         self.mic_hint = tk.StringVar(value="等待识别麦克风")
         self.input_level = tk.StringVar(value="— dBFS")
         self.output_level = tk.StringVar(value="— dBFS")
         self.latency_var = tk.StringVar(value="均衡 · 80 ms 缓冲")
-        self.status_var = tk.StringVar(value="正在载入本地人声模型…")
+        self.status_var = tk.StringVar(value="正在准备本地音频引擎…")
         self.voice_var = tk.StringVar(value="环境降噪与试听可直接使用。人声隔离需录入样本。")
         self.route_var = tk.StringVar()
         self.stats_var = tk.StringVar(value="推理 P95：—    输出缓冲：—    欠载：—")
-        self.test_var = tk.StringVar(value="戴上耳机，边说边听并比较降噪效果。")
+        self.test_var = tk.StringVar(value="戴上耳机，分别测试本人说话、旁人说话和同时讲话。")
         self.initialize_desktop(DATA / "appearance.json", tuple(MODE_DESCRIPTIONS))
         self.input_var.trace_add("write", self.update_mic_hint)
+        self.output_var.trace_add("write", self.update_output_hint)
         try:
             repaired = self.route.api.repair_virtual_defaults()
             if repaired: logging.info("Automatically repaired virtual defaults: %s", repaired)
@@ -226,6 +229,9 @@ class App(DesktopUI, tk.Tk):
         if mode == STRONG:
             from .pipeline import GuardedModel
             self.model = GuardedModel(self.model, smooth=True)
+        elif mode == FOCUS:
+            from .speaker_filter import SpeakerFilterModel
+            self.model = SpeakerFilterModel(self.model)
         self.model_ready = False
         self.status_var.set("正在准备所选处理模式…")
         self.sync_controls()
@@ -244,17 +250,20 @@ class App(DesktopUI, tk.Tk):
         can_process = has_voice or not self.model.requires_voice
         can_start = idle and can_process and self.model_ready
         can_stop = (self.busy and not self.monitoring) or self.conference_route
-        action = "停止处理" if self.live or self.conference_route else "取消操作"
+        action = "停止会议降噪" if self.live or self.conference_route else "取消操作"
         self.quick_btn.configure(state="normal" if can_start or can_stop else "disabled",
                                  text=action if can_stop else "开启会议降噪")
         self.mode_hint.set(MODE_DESCRIPTIONS[self.quality_var.get()])
-        self.mode_tag.configure(text="单人会议推荐" if self.quality_var.get() == ISOLATION else
-                                "无需声音样本" if not self.model.requires_voice else "使用本人声纹")
-        self.voice_summary.set("已准备本人声音样本" if has_voice else
-                               "需要本人声音样本" if self.model.requires_voice else
-                               "可选 · 本人声音样本")
+        from .desktop_ui import MODE_BRAND_TAGS, MODE_HINTS
+        self.mode_tag.configure(text=MODE_HINTS.get(self.quality_var.get(), ""))
+        self.brand_tag.configure(text=MODE_BRAND_TAGS.get(self.quality_var.get(), "声纹净音"))
+        self.voice_summary_var.set("已准备本人声音样本" if has_voice else
+                                   "需要本人声音样本" if self.model.requires_voice else
+                                   "可选 · 本人声音样本")
         if self.busy:
-            badge = "已暂停传声" if self.live and self.paused else "耳机试听" if self.monitoring else "处理中"
+            badge = ("已暂停传声" if self.live and self.paused else "耳机试听" if self.monitoring else
+                     "会议净音中" if self.live and self.conference_route else
+                     "正在录入" if self.job == "enroll" else "处理中")
         elif self.conference_route:
             badge = "已静音"
         elif self.model_ready:
@@ -278,17 +287,16 @@ class App(DesktopUI, tk.Tk):
             b.configure(state="normal" if self.monitoring and self.live else "disabled")
         self.input_combo.configure(state="readonly" if idle else "disabled")
         self.output_combo.configure(state="readonly" if idle else "disabled")
-        self.quality_combo.configure(state="readonly" if idle else "disabled")
         self.latency_combo.configure(state="readonly" if idle else "disabled")
-        self.ptt_check.configure(state="normal" if idle else "disabled")
         self.hold_btn.configure(state="normal" if self.live and self.busy and self.ptt_var.get() and not self.monitoring else "disabled")
         self.stop_btn.configure(state="normal" if self.busy else "disabled")
         self.mute_btn.configure(state="normal" if self.live and self.busy else "disabled",
                                 text="恢复传声" if self.paused else "暂停传声")
         if self.live and self.busy:
-            self.mute_btn.grid(padx=(0, self.px(10)))
+            self.mute_btn.pack_forget()
+            self.mute_btn.pack(side="left", padx=(self.px(12), 0))
         else:
-            self.mute_btn.grid_remove()
+            self.mute_btn.pack_forget()
         self.paint_buttons()
 
     def _load_model(self, model, generation):
@@ -673,7 +681,9 @@ class App(DesktopUI, tk.Tk):
                 elif kind == "model_error":
                     if value[0] is not self.model or value[1] != self.model_generation:
                         continue
+                    self.model_ready = False
                     self.status_var.set(value[2])
+                    self.sync_controls()
                     messagebox.showerror("模型未就绪", value[2])
                 elif kind == "status":
                     self.status_var.set(value)
@@ -721,6 +731,7 @@ class App(DesktopUI, tk.Tk):
                     self.status_var.set(value)
                     self.test_var.set("正在试听原声。" if "原声" in value
                                       else "正在试听降噪后的声音。")
+                    self.paint_buttons()
                 elif kind in ("capture_recovering", "capture_recovered"):
                     logging.info("%s: %s", kind, value)
                     self.status_var.set(value)

@@ -127,7 +127,7 @@ class TrayIcon:
         add(menu, meeting_title, app.quick_btn.invoke, app.quick_btn.cget("state") != "disabled")
         add(menu, app.mute_btn.cget("text"), app.mute_btn.invoke, app.mute_btn.cget("state") != "disabled")
         modes = submenu("处理模式")
-        for mode in app.quality_combo.cget("values"):
+        for mode in app.modes:
             add(modes, mode, lambda mode=mode: app.choose_tray_mode(mode),
                 not app.busy, app.quality_var.get() == mode)
         monitor = submenu("耳机实时试听")

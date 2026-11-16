@@ -20,12 +20,16 @@ def self_check(report):
                        "processing": stats})
         from muter.denoise import GTCRNModel
         from muter.pipeline import GuardedModel
+        from muter.speaker_filter import SpeakerFilterModel
         clean, denoise_stats = GTCRNModel().process(np.zeros(SR, np.float32))
         stronger, strong_stats = GuardedModel(model, smooth=True).process(np.zeros(SR, np.float32), voice)
+        focused, focus_stats = SpeakerFilterModel(model).process(np.zeros(SR, np.float32), voice)
         result["environment_denoise"] = {"samples": len(clean), "stats": denoise_stats}
         result["enhanced_isolation"] = {"samples": len(stronger), "stats": strong_stats}
-        result["ok"] = (result["ok"] and len(clean) == len(stronger) == SR
-                        and bool(np.isfinite(clean).all()) and bool(np.isfinite(stronger).all()))
+        result["focus_isolation"] = {"samples": len(focused), "stats": focus_stats}
+        result["ok"] = (result["ok"] and len(clean) == len(stronger) == len(focused) == SR
+                        and bool(np.isfinite(clean).all()) and bool(np.isfinite(stronger).all())
+                        and bool(np.isfinite(focused).all()))
     except Exception as exc:
         result.update({"ok": False, "error": repr(exc)})
     Path(report).parent.mkdir(parents=True, exist_ok=True)

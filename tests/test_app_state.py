@@ -6,7 +6,7 @@ from unittest.mock import Mock, patch
 
 import numpy as np
 
-from muter.app import App
+from muter.app import App, FOCUS, ISOLATION
 from muter.audio import LiveAudio
 from muter.realtime import AudioBuffer
 
@@ -34,6 +34,23 @@ def fake_app():
 
 
 class AppGenerationTests(unittest.TestCase):
+    def test_focus_mode_wraps_shared_extractor_without_changing_daily_mode(self):
+        base, filtered = Mock(), Mock()
+        app = SimpleNamespace(quality_var=Value(FOCUS), models={"int8": base},
+                              model_ready=True, status_var=Value(),
+                              sync_controls=Mock(), start_model_load=Mock())
+        with patch("muter.speaker_filter.SpeakerFilterModel", return_value=filtered) as factory:
+            App.change_model(app)
+        factory.assert_called_once_with(base)
+        self.assertIs(app.model, filtered)
+        self.assertFalse(app.model_ready)
+        app.start_model_load.assert_called_once()
+
+        app.quality_var.set(ISOLATION)
+        App.change_model(app)
+        self.assertIs(app.model, base)
+        self.assertIs(app.models["int8"], base)
+
     def test_stale_ready_and_error_are_ignored_without_modal(self):
         for kind in ["model_ready", "model_error"]:
             for same_model in [False, True]:
@@ -58,6 +75,17 @@ class AppGenerationTests(unittest.TestCase):
         self.assertTrue(app.model_ready)
         app.sync_controls.assert_called_once()
         modal.assert_not_called()
+
+    def test_current_model_error_revokes_readiness_and_updates_controls(self):
+        app = fake_app()
+        app.model_ready = True
+        app.events.put(("model_error", (app.model, app.model_generation, "模型不可用")))
+        with patch("muter.app.messagebox.showerror") as modal:
+            App.poll(app)
+        self.assertFalse(app.model_ready)
+        self.assertEqual(app.status_var.get(), "模型不可用")
+        app.sync_controls.assert_called_once()
+        modal.assert_called_once_with("模型未就绪", "模型不可用")
 
     def test_environment_backend_ready_does_not_request_voice_enrollment(self):
         app = fake_app()

@@ -9,35 +9,34 @@ root = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(root))
 from muter import APP_NAME, __version__
 dist_root = root / "dist" / ("v" + __version__)
+# A single spec drives the whole build so the packaged model layout can never
+# drift from the source tree. PyInstaller ignores CLI options when a .spec is
+# supplied, so the spec owns assets, models and the executable options.
+spec = root / "ClearMic.spec"
 subprocess.run([
-    sys.executable, "-m", "PyInstaller", "--noconfirm", "--windowed", "--onedir",
-    "--name", APP_NAME, "--collect-all", "voxlock", "--copy-metadata", "onnxruntime",
-    "--manifest", str(root / "installer/ClearMic.manifest"),
-    "--icon", str(root / "muter/assets/muter.ico"),
-    "--add-data", f"{root / 'muter/assets/muter.png'}:muter/assets",
-    "--add-data", f"{root / 'muter/assets/muter.ico'}:muter/assets",
-    "--copy-metadata", "sounddevice", "--copy-metadata", "sherpa-onnx",
-    "--copy-metadata", "soxr", "--copy-metadata", "pycaw",
-    "--exclude-module", "torch", "--exclude-module", "huggingface_hub",
-    "--exclude-module", "pytest", "--exclude-module", "sympy", "run_muter.py",
-    "--exclude-module", "torchaudio", "--exclude-module", "onnx", "--exclude-module", "modelscope",
-    "--collect-all", "sherpa_onnx", "--collect-all", "kaldi_native_fbank", "--distpath", str(dist_root),
+    sys.executable, "-m", "PyInstaller", "--noconfirm", str(spec),
+    "--distpath", str(dist_root), "--workpath", str(root / "build" / ("v" + __version__)),
 ], cwd=root, check=True)
 dest = dist_root / APP_NAME
-model_dest = dest / "models" / "voxlock"
-for name in ["onnx/v2/enroll.onnx", "onnx/v2/chunk_int8.onnx", "onnx/v2/chunk.onnx", "manifest.json", "README.md"]:
-    src = root / "models" / "voxlock" / name
-    target = model_dest / name
-    target.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(src, target)
-for component, filenames in {
+# PyInstaller stores bundle data under `_internal/`, but the application
+# resolves models through `ROOT/models/<component>` with ROOT next to the
+# executable. Copy the weights there explicitly and fail loudly if any file
+# is missing, so a broken build never reaches the user.
+MODEL_FILES = {
+    "voxlock": ["onnx/v2/enroll.onnx", "onnx/v2/chunk_int8.onnx", "onnx/v2/chunk.onnx",
+                "manifest.json", "README.md"],
     "gtcrn": ["gtcrn_simple.onnx", "manifest.json", "LICENSE-MIT.txt", "UPSTREAM_CHECKSUM.txt"],
-    "pvad": ["enroll.onnx", "detector.onnx", "manifest.json", "LICENSE-APACHE-2.0.txt", "THIRD_PARTY_NOTICES.md", "WEIGHTS_LICENSE.md"],
-}.items():
+    "pvad": ["enroll.onnx", "detector.onnx", "manifest.json", "LICENSE-APACHE-2.0.txt",
+             "THIRD_PARTY_NOTICES.md", "WEIGHTS_LICENSE.md"],
+}
+for component, filenames in MODEL_FILES.items():
     for name in filenames:
+        source = root / "models" / component / name
+        if not source.is_file():
+            raise SystemExit(f"Missing model file required by the build: models/{component}/{name}")
         target = dest / "models" / component / name
         target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(root / "models" / component / name, target)
+        shutil.copy2(source, target)
 for name in ["README.md", "THIRD_PARTY_NOTICES.md"]:
     shutil.copy2(root / name, dest / name)
 licenses = dest / "licenses"
