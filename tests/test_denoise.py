@@ -5,7 +5,7 @@ import unittest
 
 import numpy as np
 
-from muter.denoise import GTCRNModel, GTCRNStream, MODEL_PATH
+from muter.denoise import DPDFNetStream, GTCRNModel, GTCRNStream, MODEL_PATH
 
 
 class FakeResult:
@@ -14,6 +14,25 @@ class FakeResult:
 
 
 class DenoiseContractTests(unittest.TestCase):
+    def test_dpdfnet_start_padding_and_short_tail_are_sample_aligned(self):
+        class DelayedEngine:
+            def __init__(self):
+                self.pending = np.zeros(640, np.float32)
+
+            def __call__(self, x, sr):
+                joined = np.concatenate((self.pending, x))
+                self.pending = joined[len(x):]
+                return FakeResult(joined[:len(x)])
+
+            def flush(self):
+                return FakeResult(np.empty(0, np.float32))
+
+        for n in (0, 1, 639, 640, 641, 4081):
+            stream = DPDFNetStream(DelayedEngine())
+            x = np.linspace(-.6, .7, n, dtype=np.float32)
+            parts = [stream.push(x[i:i+123]) for i in range(0, n, 123)]
+            np.testing.assert_array_equal(np.concatenate(parts + [stream.flush()]), x)
+            self.assertEqual(len(stream.flush()), 0)
     def test_missing_model_is_recoverable(self):
         with self.assertRaises(FileNotFoundError):
             GTCRNModel(model_path=Path("missing-gtcrn-model.onnx")).load()

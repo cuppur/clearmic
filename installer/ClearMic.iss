@@ -1,4 +1,4 @@
-#define AppVersion "0.6.0"
+#define AppVersion "0.7.1"
 #define AppName "ClearMic"
 [Setup]
 AppId={{F6F6802E-6476-4117-908F-7758A74ED602}

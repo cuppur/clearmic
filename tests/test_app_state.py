@@ -1,12 +1,14 @@
 """State tests without constructing Tk windows, opening a mic, or playing audio."""
 from types import SimpleNamespace
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import queue
 import unittest
 from unittest.mock import Mock, patch
 
 import numpy as np
 
-from muter.app import App, FOCUS, ISOLATION
+from muter.app import App, FOCUS, FULL_PRECISION, ISOLATION, MODE_DESCRIPTIONS, STRONG
 from muter.audio import LiveAudio
 from muter.realtime import AudioBuffer
 
@@ -34,6 +36,30 @@ def fake_app():
 
 
 class AppGenerationTests(unittest.TestCase):
+    def test_restore_comparison_skips_damaged_latest_and_reads_legacy_metrics(self):
+        app = SimpleNamespace(last_test=None, test_var=Value(), comparison_summary=App.comparison_summary)
+        with TemporaryDirectory() as directory, patch("muter.app.DATA", Path(directory)):
+            for name, metrics in (("20250101", '{"audio_seconds":12,"backend":"voxlock"}'),
+                                  ("20250102", "{")):
+                folder = Path(directory, "tests", name)
+                folder.mkdir(parents=True)
+                (folder / "original.wav").touch()
+                (folder / "processed.wav").touch()
+                (folder / "metrics.json").write_text(metrics, encoding="utf-8")
+            with self.assertLogs(level="WARNING"):
+                App.restore_test(app)
+            self.assertEqual(app.last_test.name, "20250101")
+            self.assertIn("voxlock", app.test_var.get())
+
+    def test_desktop_and_tray_share_only_the_four_retained_modes(self):
+        self.assertEqual(tuple(MODE_DESCRIPTIONS), (ISOLATION, FOCUS, STRONG, FULL_PRECISION))
+        app = SimpleNamespace(closed=False, busy=False, quality_var=Value(ISOLATION), change_model=Mock())
+        for mode in ("环境降噪", "强力环境降噪", "专注隔离"):
+            with self.subTest(mode=mode):
+                App.choose_tray_mode(app, mode)
+                self.assertEqual(app.quality_var.get(), ISOLATION)
+        app.change_model.assert_not_called()
+
     def test_focus_mode_wraps_shared_extractor_without_changing_daily_mode(self):
         base, filtered = Mock(), Mock()
         app = SimpleNamespace(quality_var=Value(FOCUS), models={"int8": base},
@@ -87,14 +113,12 @@ class AppGenerationTests(unittest.TestCase):
         app.sync_controls.assert_called_once()
         modal.assert_called_once_with("模型未就绪", "模型不可用")
 
-    def test_environment_backend_ready_does_not_request_voice_enrollment(self):
+    def test_ready_model_prompts_for_voice_enrollment(self):
         app = fake_app()
-        app.model.requires_voice = False
         app.events.put(("model_ready", (app.model, app.model_generation, .1)))
         with patch("muter.app.messagebox.showerror"):
             App.poll(app)
-        self.assertIn("无需录入声音", app.status_var.get())
-        self.assertIn("不区分", app.status_var.get())
+        self.assertEqual(app.status_var.get(), "请先录入本人声音。")
 
     def test_model_loader_uses_explicit_model_and_generation(self):
         app = fake_app()

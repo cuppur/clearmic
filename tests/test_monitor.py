@@ -6,9 +6,21 @@ import numpy as np
 
 from muter.audio import LiveAudio
 from muter.device_policy import choose_monitor
+from muter.realtime import HeadphoneComparison
 
 
 class MonitorTests(unittest.TestCase):
+    def test_delayed_output_uses_the_same_source_samples_and_fades_mid_block(self):
+        mix = HeadphoneComparison(1000)
+        source = np.arange(1, 41, dtype=np.float32)
+        empty = np.empty(0, np.float32)
+        self.assertEqual(len(mix.mix(source[:16], empty, True)), 0)
+        dry = mix.mix(source[16:32], np.zeros(16, np.float32), True)
+        np.testing.assert_array_equal(dry[7:], source[7:16])
+        self.assertTrue(0 < dry[0] < source[0])
+        wet = mix.mix(source[32:], np.zeros(24, np.float32), False)
+        np.testing.assert_array_equal(wet[7:], 0)
+        self.assertEqual(len(mix.pending), 0)
     def test_never_selects_cable_or_speakers_for_monitoring(self):
         candidates = [(1, {"name": "CABLE Input"}), (2, {"name": "Redmi Speakers"}),
                       (3, {"name": "Headphones (Xiaomi Stereo)"})]
@@ -66,6 +78,9 @@ class MonitorTests(unittest.TestCase):
             output.return_value.__enter__.return_value.active = True
             live._run()
         self.assertIsNone(live.error)
+        # One warmup and one real stream. A/B must retain the extractor's
+        # speaker history across switches, even while monitoring raw audio.
+        self.assertEqual(model.stream.call_count, 2)
         levels = [float(np.sqrt(np.mean(np.square(np.concatenate(samples))))) for samples in rendered]
         self.assertLess(levels[0], 1e-5)
         self.assertGreater(levels[1], .2)

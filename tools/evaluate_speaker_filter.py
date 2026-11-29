@@ -17,15 +17,22 @@ from muter.speaker_filter import (BLOCK, WINDOW, GAIN_FLOOR, SIMILARITY_LOW,
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output", default="artifacts/evaluation/speaker-filter-final.json")
+    parser.add_argument("--output")
     parser.add_argument("--scene", action="append")
+    parser.add_argument("--selective", action="store_true",
+                        help="Compare the stronger focus gate with daily isolation")
     parser.add_argument("--fixture", action="append")
     args = parser.parse_args()
+    if args.output is None:
+        report_name = "selective-v070.json" if args.selective else "speaker-filter-final.json"
+        args.output = "artifacts/evaluation/" + report_name
     model = Model("int8", threads=4)
-    focus = SpeakerFilterModel(model)
+    from muter.speaker_filter import FocusGateModel
+    focus = FocusGateModel(model) if args.selective else SpeakerFilterModel(model)
     result = {"public_fixtures_only": True, "reference_disjoint_from_test": True,
-              "implementation": "muter.speaker_filter.SpeakerFilterModel.process",
-              "parameters": {"similarity_low":SIMILARITY_LOW,"similarity_high":SIMILARITY_HIGH,"gain_floor":GAIN_FLOOR,
+              "implementation": f"muter.speaker_filter.{type(focus).__name__}.process",
+              "parameters": {"similarity_low":focus.similarity_range[0],"similarity_high":focus.similarity_range[1],
+                             "gain_floor":focus.stream_type.gain_floor,
                              "window_ms":WINDOW*1000//SR,"step_ms":BLOCK*1000//SR,"lookahead_ms":BLOCK*1000//SR},
               "limitations": ["Fixed public speech in synthetic mono mixtures, not population or real-room accuracy",
                               "Speaker similarity can reject weak or overlapped target speech; compare local as well as global preservation"],
@@ -77,7 +84,8 @@ def main():
             row["local_preservation"] = {"frames":local,
                 "worst_additional_attenuation_db":max((r["additional_attenuation_db"] for r in local),default=0),
                 "active_seconds_attenuated_over_9db":sum(r["end_seconds"]-r["start_seconds"] for r in local if r["additional_attenuation_db"]>9)}
-            audio_dir = ROOT / "artifacts/evaluation/speaker-filter-audio" / fixture / scene["name"]
+            folder = "selective-audio" if args.selective else "speaker-filter-audio"
+            audio_dir = ROOT / "artifacts/evaluation" / folder / fixture / scene["name"]
             audio_dir.mkdir(parents=True,exist_ok=True)
             for label,y in outputs.items():
                 sf.write(audio_dir / (label+".wav"),y,SR,subtype="PCM_16")

@@ -5,6 +5,7 @@ import numpy as np
 
 from muter.speaker_filter import BLOCK, GAIN_FLOOR, SpeakerFilterModel, SpeakerFilterStream, SpeakerVerifier
 from test_pipeline import DelayedEnhancer, FakeModel, signal
+from muter.speaker_filter import FocusGateStream
 
 
 class SequenceVerifier:
@@ -18,6 +19,12 @@ class SequenceVerifier:
 
 
 class SpeakerFilterTests(unittest.TestCase):
+    def test_focus_gate_rejects_unmatched_passthrough_including_delayed_tail(self):
+        audio = signal(4*BLOCK + 17)
+        stream = FocusGateStream(DelayedEnhancer(), SequenceVerifier([.05]*5))
+        parts = [stream.push(audio[i:i+320]) for i in range(0, len(audio), 320)]
+        np.testing.assert_allclose(np.concatenate(parts + [stream.flush()]), audio*stream.gain_floor)
+        self.assertEqual(len(stream.captured), 0)
     def test_matching_speech_preserves_sample_positions_and_partial_tail(self):
         audio = signal(3*BLOCK+137)
         verifier = SequenceVerifier([.8]*4)

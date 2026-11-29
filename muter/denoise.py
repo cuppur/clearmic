@@ -7,6 +7,7 @@ several people are talking. Each stream owns an independent native state.
 from __future__ import annotations
 
 from pathlib import Path
+from hashlib import file_digest
 import sys
 import threading
 import time
@@ -174,3 +175,61 @@ class GTCRNModel:
             "rtf": sum(times) / max(len(x) / SR, 1e-6),
             "chunk_p95_ms": float(np.percentile(times, 95) * 1000) if times else 0.0,
         }
+
+
+class DPDFNetStream:
+    """Remove the 40 ms startup padding of the pinned 16 kHz DPDFNet2 graph."""
+    delay = 640
+
+    def __init__(self, engine):
+        self.native = GTCRNStream(engine)
+        self.skip = self.delay
+
+    def _aligned(self, audio):
+        discarded = min(self.skip, len(audio))
+        self.skip -= discarded
+        return audio[discarded:]
+
+    def push(self, audio):
+        return self._aligned(self.native.push(audio))
+
+    def flush(self):
+        if self.native.closed or not self.native.n_in:
+            return self.native.flush()
+        tail = self.native.push(np.zeros(self.delay, np.float32))
+        return self._aligned(np.concatenate((tail, self.native.flush())))
+
+
+class DPDFNetModel(GTCRNModel):
+    backend = "dpdfnet2"
+    checksum = "ce35d6025fc71df0ef10d1540e1b7916837bbfe5f6896deb744508d2cad487a9"
+
+    def __init__(self, model_path=None, threads=1):
+        super().__init__(model_path or ROOT / "models" / "dpdfnet" / "dpdfnet2.onnx", threads)
+
+    def _configuration(self):
+        s = self._sherpa
+        return s.OnlineSpeechDenoiserConfig(model=s.OfflineSpeechDenoiserModelConfig(
+            dpdfnet=s.OfflineSpeechDenoiserDpdfNetModelConfig(model=str(self.model_path)),
+            num_threads=self.threads, provider="cpu"))
+
+    def load(self):
+        with self.lock:
+            if self._loaded:
+                return self
+            if not self.model_path.is_file():
+                raise FileNotFoundError("缺少强力环境降噪模型，请使用完整安装包。")
+            with self.model_path.open("rb") as handle:
+                if file_digest(handle, "sha256").hexdigest() != self.checksum:
+                    raise ValueError("强力环境降噪模型校验失败，请重新安装完整版本。")
+            import sherpa_onnx
+            self._sherpa = sherpa_onnx
+            probe = sherpa_onnx.OnlineSpeechDenoiser(self._configuration())
+            if probe.sample_rate != SR:
+                raise ValueError("强力环境降噪模型采样率不兼容。")
+            self._loaded = True
+        return self
+
+    def stream(self, voice=None):
+        self.load()
+        return DPDFNetStream(self._sherpa.OnlineSpeechDenoiser(self._configuration()))

@@ -39,7 +39,7 @@ class DevicePolicyTests(unittest.TestCase):
         from test_app_state import Value
         from muter.app import App
         app=SimpleNamespace(busy=False,input_var=Value('41  ·  CABLE Output'),output_var=Value(''),
-            input_combo={},output_combo={},update_route=Mock(),status_var=Value(''))
+            input_combo={},output_combo={},update_route=Mock(),sync_controls=Mock(),status_var=Value(''))
         with patch('muter.app.devices',return_value=([(41,d('CABLE Output')),(45,d('Microphone (USB)'))],[(32,d('CABLE Input')),(35,d('Speaker'))],(41,32))):
             App.refresh_devices(app)
         self.assertEqual(list(app.inputs.values()),[45])

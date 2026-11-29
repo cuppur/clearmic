@@ -1,5 +1,5 @@
-ClearMic includes open-source GTCRN, VoxLock, ONNX Runtime, sherpa-onnx,
-pycaw and other components with their original licenses.
+ClearMic includes VoxLock, NomoPVAD, ERes2NetV2, ONNX Runtime, pycaw and other
+components with their original licenses.
 
 VB-CABLE is provided by VB-Audio Software, https://vb-audio.com/Cable/ .
 VB-CABLE is Donationware, all participations are welcome.

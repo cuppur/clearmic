@@ -23,14 +23,13 @@ from .realtime import LiveSettings
 from .desktop_ui import DesktopUI
 from .window_dpi import enable_per_monitor_dpi
 
-AMBIENT, ISOLATION, STRONG, FULL_PRECISION = "环境降噪", "人声隔离", "加强人声隔离", "人声隔离 · FP32"
+ISOLATION, STRONG, FULL_PRECISION = "人声隔离", "加强人声隔离", "人声隔离 · FP32"
 FOCUS = "声纹复核（实验）"
 MODE_DESCRIPTIONS = {
-    AMBIENT: "压低风扇、键盘等环境声，无需声音样本。",
-    ISOLATION: "按本人声纹提取语音，减少旁人聊天与电视人声。",
-    FOCUS: "提取后再核对声纹，最多额外压低约 6 dB；增加约 160 ms 前视，轻声可能受影响。",
-    STRONG: "本人停顿时进一步压低漏音；延迟更高，轻声可能受影响。",
-    FULL_PRECISION: "以全精度运行人声隔离，可用于听感对比。",
+    ISOLATION: "用 VoxLock INT8 直接提取本人语音，适合日常会议。",
+    FOCUS: "对提取结果核对声纹，最多额外衰减约 6 dB，增加约 160 ms 前视。",
+    STRONG: "检测本人是否在讲话，停顿时最多额外衰减约 20 dB。增加约 160 ms 前视，轻声可能变轻。",
+    FULL_PRECISION: "用 VoxLock FP32 提取本人语音，供同一段录音对比，通常更耗 CPU。",
 }
 
 
@@ -42,10 +41,9 @@ class App(DesktopUI, tk.Tk):
         from .diagnostics import configure
         configure(DATA)
         self.events = queue.Queue()
-        from .denoise import GTCRNModel
         from .routing import RouteSession
-        self.model = GTCRNModel()
-        self.models = {"gtcrn": self.model}
+        self.model = Model("int8", threads=min(4, os.cpu_count() or 1))
+        self.models = {"int8": self.model}
         self.route = RouteSession()
         self.conference_route = False
         self.model_generation = 0
@@ -72,18 +70,18 @@ class App(DesktopUI, tk.Tk):
         self.outputs = {}
         self.input_var = tk.StringVar()
         self.output_var = tk.StringVar()
-        self.quality_var = tk.StringVar(value=AMBIENT)
-        self.mode_hint = tk.StringVar(value=MODE_DESCRIPTIONS[AMBIENT])
+        self.quality_var = tk.StringVar(value=ISOLATION)
+        self.mode_hint = tk.StringVar(value=MODE_DESCRIPTIONS[ISOLATION])
         self.voice_summary_var = tk.StringVar()
         self.mic_hint = tk.StringVar(value="等待识别麦克风")
         self.input_level = tk.StringVar(value="— dBFS")
         self.output_level = tk.StringVar(value="— dBFS")
         self.latency_var = tk.StringVar(value="均衡 · 80 ms 缓冲")
         self.status_var = tk.StringVar(value="正在准备本地音频引擎…")
-        self.voice_var = tk.StringVar(value="环境降噪与试听可直接使用。人声隔离需录入样本。")
+        self.voice_var = tk.StringVar(value="先录入或导入一段只有你讲话的录音，再开始试听或会议降噪。")
         self.route_var = tk.StringVar()
         self.stats_var = tk.StringVar(value="推理 P95：—    输出缓冲：—    欠载：—")
-        self.test_var = tk.StringVar(value="戴上耳机，分别测试本人说话、旁人说话和同时讲话。")
+        self.test_var = tk.StringVar(value="尚无对比录音。录制 12 秒或导入 WAV 后，可反复处理同一段原声。")
         self.initialize_desktop(DATA / "appearance.json", tuple(MODE_DESCRIPTIONS))
         self.input_var.trace_add("write", self.update_mic_hint)
         self.output_var.trace_add("write", self.update_output_hint)
@@ -93,6 +91,7 @@ class App(DesktopUI, tk.Tk):
         except Exception:
             logging.exception("Default-device recovery failed")
         self.refresh_devices()
+        self.restore_test()
         try:
             if PROFILE.exists():
                 self.voice, self.voice_report = load_voice(with_report=True)
@@ -101,11 +100,8 @@ class App(DesktopUI, tk.Tk):
             self.voice_var.set("原有声音样本不可用，请重新录入。")
         self.protocol("WM_DELETE_WINDOW", self.hide_to_tray)
         self.poll_timer = self.after(100, self.poll)
-        if self.voice is None:
-            self.start_model_load()
-        else:
-            self.quality_var.set(ISOLATION)
-            self.change_model()
+        self.sync_controls()
+        self.start_model_load()
 
         self.deiconify()
 
@@ -136,7 +132,7 @@ class App(DesktopUI, tk.Tk):
         if self.quality_var.get() != mode:
             self.quality_var.set(mode)
             self.change_model()
-        if self.model.requires_voice and self.voice is None:
+        if self.voice is None:
             self.show_window()
 
     def toggle_tray_monitor(self):
@@ -172,19 +168,25 @@ class App(DesktopUI, tk.Tk):
             self.update_route()
         except Exception as exc:
             self.status_var.set(f"读取设备失败：{exc}")
+        self.sync_controls()
 
     def restore_test(self):
-        try:
-            folders = sorted((DATA / "tests").glob("*"), reverse=True)
-            for folder in folders:
-                if all((folder / name).is_file() for name in ("original.wav", "processed.wav", "metrics.json")):
+        for folder in sorted((DATA / "tests").glob("*"), reverse=True):
+            if all((folder / name).is_file() for name in ("original.wav", "processed.wav", "metrics.json")):
+                try:
                     stats = json.loads((folder / "metrics.json").read_text(encoding="utf-8"))
+                    summary = self.comparison_summary(stats)
+                except (OSError, TypeError, KeyError, ValueError):
+                    logging.warning("Ignoring incomplete comparison %s", folder.name)
+                else:
                     self.last_test = folder
-                    self.test_var.set(f"已恢复上次对比录音（{stats['audio_seconds']:.0f} 秒）。可直接回放，也可以重新测试。")
-                    self.sync_controls()
+                    self.test_var.set(summary)
                     break
-        except Exception:
-            logging.exception("Could not restore previous test")
+
+    @staticmethod
+    def comparison_summary(stats):
+        mode = stats.get("mode") or stats.get("backend") or "人声隔离"
+        return f"已保存两段录音 · {float(stats['audio_seconds']):.1f} 秒 · 处理方案：{mode}"
 
     def update_route(self):
         if "cable input" in self.output_var.get().lower():
@@ -216,16 +218,10 @@ class App(DesktopUI, tk.Tk):
 
     def change_model(self, _=None):
         mode = self.quality_var.get()
-        if mode == AMBIENT:
-            from .denoise import GTCRNModel
-            if "gtcrn" not in self.models:
-                self.models["gtcrn"] = GTCRNModel()
-            self.model = self.models["gtcrn"]
-        else:
-            precision = "fp32" if mode == FULL_PRECISION else "int8"
-            if precision not in self.models:
-                self.models[precision] = Model(precision, threads=min(4, os.cpu_count() or 1))
-            self.model = self.models[precision]
+        precision = "fp32" if mode == FULL_PRECISION else "int8"
+        if precision not in self.models:
+            self.models[precision] = Model(precision, threads=min(4, os.cpu_count() or 1))
+        self.model = self.models[precision]
         if mode == STRONG:
             from .pipeline import GuardedModel
             self.model = GuardedModel(self.model, smooth=True)
@@ -247,19 +243,14 @@ class App(DesktopUI, tk.Tk):
     def sync_controls(self):
         idle = not self.busy
         has_voice = self.voice is not None
-        can_process = has_voice or not self.model.requires_voice
-        can_start = idle and can_process and self.model_ready
+        can_start = idle and has_voice and self.model_ready
+        can_capture = can_start and self.input_var.get() in self.inputs
         can_stop = (self.busy and not self.monitoring) or self.conference_route
         action = "停止会议降噪" if self.live or self.conference_route else "取消操作"
-        self.quick_btn.configure(state="normal" if can_start or can_stop else "disabled",
+        self.quick_btn.configure(state="normal" if can_capture or can_stop else "disabled",
                                  text=action if can_stop else "开启会议降噪")
         self.mode_hint.set(MODE_DESCRIPTIONS[self.quality_var.get()])
-        from .desktop_ui import MODE_BRAND_TAGS, MODE_HINTS
-        self.mode_tag.configure(text=MODE_HINTS.get(self.quality_var.get(), ""))
-        self.brand_tag.configure(text=MODE_BRAND_TAGS.get(self.quality_var.get(), "声纹净音"))
-        self.voice_summary_var.set("已准备本人声音样本" if has_voice else
-                                   "需要本人声音样本" if self.model.requires_voice else
-                                   "可选 · 本人声音样本")
+        self.voice_summary_var.set("已准备本人声音样本" if has_voice else "需要本人声音样本")
         if self.busy:
             badge = ("已暂停传声" if self.live and self.paused else "耳机试听" if self.monitoring else
                      "会议净音中" if self.live and self.conference_route else
@@ -267,7 +258,7 @@ class App(DesktopUI, tk.Tk):
         elif self.conference_route:
             badge = "已静音"
         elif self.model_ready:
-            badge = "准备就绪" if can_process else "等待声音样本"
+            badge = "准备就绪" if has_voice else "等待声音样本"
         else:
             badge = "正在准备"
         self.state_badge.configure(text=f"●  {badge}")
@@ -275,8 +266,16 @@ class App(DesktopUI, tk.Tk):
             self.tray.set_status(badge)
         for b in (self.voice_btn, self.manage_btn, self.refresh_btn):
             b.configure(state="normal" if idle else "disabled")
-        self.start_btn.configure(state="normal" if idle and can_process and self.model_ready else "disabled")
-        monitor_available = self.monitoring or (idle and can_process and self.model_ready)
+        self.quality_combo.configure(state="readonly" if idle else "disabled")
+        self.voice_btn.configure(text="重新录入" if has_voice else "录入我的声音")
+        self.ptt_switch.configure(state="normal" if idle else "disabled")
+        self.record_test_btn.configure(state="normal" if can_capture else "disabled")
+        self.import_test_btn.configure(state="normal" if can_start else "disabled")
+        self.reprocess_btn.configure(state="normal" if can_start and self.last_test else "disabled")
+        for button in (self.play_raw_btn, self.play_clean_btn):
+            button.configure(state="normal" if idle and self.last_test else "disabled")
+        self.start_btn.configure(state="normal" if can_capture and self.output_var.get() in self.outputs else "disabled")
+        monitor_available = self.monitoring or can_capture
         self.test_btn.configure(state="normal" if monitor_available else "disabled",
                                 text="停止实时试听" if self.monitoring else "开启实时试听")
         if self.monitoring:
@@ -372,7 +371,7 @@ class App(DesktopUI, tk.Tk):
         PROFILE.unlink(missing_ok=True)
         self.voice = None
         self.voice_report = None
-        self.voice_var.set("声音样本已清除。人声隔离和本人检测需重录；普通环境降噪仍可使用。")
+        self.voice_var.set("声音样本已清除。重新录入或导入后可继续使用。")
         self.status_var.set("已清除本地声音样本。此前主动保存的测试录音仍在测试文件夹。")
         self.sync_controls()
 
@@ -383,15 +382,14 @@ class App(DesktopUI, tk.Tk):
             messagebox.showerror("选择麦克风", str(exc))
             return
         voice = self.voice.copy() if self.voice is not None else None
+        mode = self.quality_var.get()
         def work():
             self.events.put(("status", "正在录制测试：自己说话 → 旁人说话 → 同时说话。"))
             native, native_rate = record(index, 12, self.cancel, lambda sec, level: self.events.put(("record_tick", ("对比测试", sec, 12, level))), native=True)
-            import soxr
-            x = soxr.resample(native, native_rate, SR).astype(np.float32) if native_rate != SR else native
-            self.process_test_audio(native, native_rate, voice)
+            self.process_test_audio(native, native_rate, voice, mode)
         self.launch_job("test", work)
 
-    def process_test_audio(self, native, native_rate, voice):
+    def process_test_audio(self, native, native_rate, voice, mode):
         import soxr
         x = soxr.resample(native, native_rate, SR).astype(np.float32) if native_rate != SR else native
         if dbfs(x) < -60:
@@ -407,19 +405,21 @@ class App(DesktopUI, tk.Tk):
         sf.write(folder / "model-input.wav", x, SR, subtype="PCM_16")
         sf.write(folder / "processed.wav", y, SR, subtype="PCM_16")
         stats["original_sample_rate"] = int(native_rate)
-        write_json(folder / "metrics.json", stats)
+        stats["mode"] = mode
         if self.voice_report:
             write_json(folder / "reference-quality.json", self.voice_report)
+        write_json(folder / "metrics.json", stats)
         self.events.put(("test_ready", (folder, stats)))
 
     def process_test_file(self, path):
         voice = self.voice.copy() if self.voice is not None else None
+        mode = self.quality_var.get()
         def work():
             info = sf.info(path)
             if info.duration > 120:
                 raise ValueError("原型目前支持最长 2 分钟的测试文件，请先截取需要比较的片段。")
             audio, rate = sf.read(path, dtype="float32", always_2d=True)
-            self.process_test_audio(audio.mean(axis=1), rate, voice)
+            self.process_test_audio(audio.mean(axis=1), rate, voice, mode)
         self.launch_job("file-test", work)
 
     def import_test(self):
@@ -673,10 +673,7 @@ class App(DesktopUI, tk.Tk):
                         continue
                     self.model_ready = True
                     if not self.busy:
-                        if not self.model.requires_voice:
-                            self.status_var.set("环境降噪已就绪，无需录入声音。此模式不区分你与旁人的身份。")
-                        else:
-                            self.status_var.set("请先录入本人声音。" if self.voice is None else "人声隔离已就绪，可以开始会议降噪或实时试听。")
+                        self.status_var.set("请先录入本人声音。" if self.voice is None else "所选模式已就绪，可以开始会议降噪或实时试听。")
                     self.sync_controls()
                 elif kind == "model_error":
                     if value[0] is not self.model or value[1] != self.model_generation:
@@ -702,9 +699,9 @@ class App(DesktopUI, tk.Tk):
                     self.show_levels(input_db=level)
                 elif kind == "test_ready":
                     self.last_test, stats = value
-                    self.test_var.set(f"测试已保存：{stats['audio_seconds']:.1f} 秒录音，{stats.get('backend', 'voxlock')} / {stats['precision']}，处理用时 {stats['processing_seconds']:.2f} 秒。")
+                    self.test_var.set(self.comparison_summary(stats))
                     self.stats_var.set(f"测试推理 P95：{stats['chunk_p95_ms']:.1f} ms / 40 ms 分块    RTF：{stats['rtf']:.2f}（越低越好；非端到端延迟）")
-                    self.status_var.set("对比录音已就绪。回放会使用 Windows 默认播放设备。")
+                    self.status_var.set("对比录音已就绪，可分别回放原声和处理结果。")
                 elif kind == "job_done":
                     self.busy, self.job = False, None
                     self.show_levels()
@@ -721,7 +718,6 @@ class App(DesktopUI, tk.Tk):
                     self.status_var.set("实时处理运行中 · 仅输出处理结果。" + ("会议麦克风请选择 CABLE Output。" if "cable input" in self.output_var.get().lower() else "当前为本地耳机试听，尚未接入会议。"))
                     if self.monitoring:
                         self.status_var.set("耳机试听已开启，音频在本机实时处理。")
-                        self.test_var.set("正在试听降噪后的声音。")
                     elif self.ptt_var.get():
                         self.status_var.set("按住传声保护已启用：按住右 Ctrl 或按钮时传声，松开即静音。")
                     elif self.conference_route:
@@ -729,8 +725,6 @@ class App(DesktopUI, tk.Tk):
                 elif kind == "monitor_mode":
                     logging.info("%s: %s", kind, value)
                     self.status_var.set(value)
-                    self.test_var.set("正在试听原声。" if "原声" in value
-                                      else "正在试听降噪后的声音。")
                     self.paint_buttons()
                 elif kind in ("capture_recovering", "capture_recovered"):
                     logging.info("%s: %s", kind, value)
@@ -752,7 +746,6 @@ class App(DesktopUI, tk.Tk):
                     if self.monitoring:
                         self.monitoring = False
                         self.test_mode_var.set(False)
-                        self.test_var.set("实时试听已停止，未保存录音。")
                         if self.monitor_previous_output in self.outputs:
                             self.output_var.set(self.monitor_previous_output)
                             self.update_route()
@@ -760,6 +753,7 @@ class App(DesktopUI, tk.Tk):
                     self.busy, self.job = False, None
                     self.show_levels()
                     self.mute_btn.configure(text="暂停传声")
+                    self.stats_var.set("推理 P95：—    输出缓冲：—    欠载：—")
                     self.status_var.set(f"已停止并静音：{value}" if value else "实时处理已停止，设备已释放。")
                     if value:
                         logging.error("Live stopped: %s", value)

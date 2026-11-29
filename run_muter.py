@@ -1,5 +1,4 @@
 import argparse
-import json
 from pathlib import Path
 import sys
 
@@ -18,18 +17,16 @@ def self_check(report):
         result.update({"ok": bool(len(y) == SR and np.isfinite(y).all()), "samples": len(y),
                        "onnxruntime": version("onnxruntime"), "providers": model.vl.chunk.get_providers(),
                        "processing": stats})
-        from muter.denoise import GTCRNModel
         from muter.pipeline import GuardedModel
         from muter.speaker_filter import SpeakerFilterModel
-        clean, denoise_stats = GTCRNModel().process(np.zeros(SR, np.float32))
-        stronger, strong_stats = GuardedModel(model, smooth=True).process(np.zeros(SR, np.float32), voice)
-        focused, focus_stats = SpeakerFilterModel(model).process(np.zeros(SR, np.float32), voice)
-        result["environment_denoise"] = {"samples": len(clean), "stats": denoise_stats}
-        result["enhanced_isolation"] = {"samples": len(stronger), "stats": strong_stats}
-        result["focus_isolation"] = {"samples": len(focused), "stats": focus_stats}
-        result["ok"] = (result["ok"] and len(clean) == len(stronger) == len(focused) == SR
-                        and bool(np.isfinite(clean).all()) and bool(np.isfinite(stronger).all())
-                        and bool(np.isfinite(focused).all()))
+        for label, additional_model in (
+            ("enhanced_isolation", GuardedModel(model, smooth=True)),
+            ("focus_isolation", SpeakerFilterModel(model)),
+            ("full_precision_isolation", Model("fp32")),
+        ):
+            signal, processing_stats = additional_model.process(np.zeros(SR, np.float32), voice)
+            result[label] = {"samples": len(signal), "stats": processing_stats}
+            result["ok"] &= bool(len(signal) == SR and np.isfinite(signal).all())
     except Exception as exc:
         result.update({"ok": False, "error": repr(exc)})
     Path(report).parent.mkdir(parents=True, exist_ok=True)

@@ -108,6 +108,34 @@ class AudioBuffer:
             self.read_at = self.write_at = self.size = 0
 
 
+class HeadphoneComparison:
+    """Match original samples to delayed model output for a live headphone A/B."""
+    def __init__(self, sample_rate):
+        self.pending = np.empty(0, np.float32)
+        self.fade_samples = max(1, round(sample_rate * .008))
+        self.dry_gain = 0.0
+
+    def mix(self, captured, processed, original):
+        self.pending = np.concatenate((self.pending, captured))
+        count = len(processed)
+        if count > len(self.pending) or len(self.pending) > 32000:
+            raise RuntimeError("试听的原声与处理结果未对齐。")
+        dry = self.pending[:count]
+        self.pending = self.pending[count:]
+        target = float(original)
+        if not count or self.dry_gain == target:
+            return dry if original else processed
+        # A switch can arrive during a previous fade or an empty model block.
+        # Continue from the last emitted sample at the same gain slope.
+        direction = 1 if original else -1
+        length = min(count, math.ceil(abs(target - self.dry_gain) * self.fade_samples))
+        weights = np.clip(self.dry_gain + direction * np.arange(1, length + 1) / self.fade_samples, 0, 1)
+        result = (dry if original else processed).copy()
+        result[:length] = processed[:length] + weights * (dry[:length] - processed[:length])
+        self.dry_gain = float(weights[-1])
+        return result
+
+
 class PermissionTimeline:
     """Track capture-time permission through delayed model waveform output."""
     def __init__(self):

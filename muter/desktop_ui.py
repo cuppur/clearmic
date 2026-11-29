@@ -1,11 +1,11 @@
-"""ClearMic's redesigned desktop layout matching clearmic_v0_6_0.html."""
+"""Native ClearMic audio workspace, device controls and level displays."""
 from __future__ import annotations
 
 from dataclasses import dataclass
 from fractions import Fraction
 import json
 import logging
-from math import isqrt, sin
+from math import isqrt
 from pathlib import Path
 import re
 import time
@@ -20,44 +20,8 @@ from .window_dpi import DEFAULT_SIZE, fit_window, frame_size, top_level_handle, 
 DISPLAY_VERSION = __version__
 CLOSING_MARKS = "，。！？；：、）》〉】」』〕）％…,.!?;:%)]}"
 OPENING_MARKS = "（《〈【「『〔([{"
-FONT_SIZES = {"small": 11, "body": 13, "action": 12, "section": 14, "brand": 18, "hero": 20, "metric": 12}
-
-# Short labels keep five real processing modes readable inside segmented pills.
-MODE_SHORT_NAMES = {
-    "环境降噪": "环境降噪",
-    "人声隔离": "人声隔离",
-    "加强人声隔离": "加强隔离",
-    "人声隔离 · FP32": "极净 FP32",
-    "声纹复核（实验）": "声纹复核",
-}
-MODE_BRAND_TAGS = {
-    "环境降噪": "环境降噪",
-    "人声隔离": "声纹净音",
-    "加强人声隔离": "极净会议",
-    "人声隔离 · FP32": "极净会议",
-    "声纹复核（实验）": "声纹复核",
-}
-MODE_HINTS = {
-    "环境降噪": "多人讨论适用",
-    "人声隔离": "单人会议推荐",
-    "加强人声隔离": "嘈杂办公首选",
-    "人声隔离 · FP32": "听感对比",
-    "声纹复核（实验）": "抑制旁人漏音 · 实验",
-}
-
-
-def blend(fg: str, bg: str, alpha: float) -> str:
-    """Composite a foreground color over a background color (Tk has no alpha)."""
-    def channels(color):
-        value = color[1:]
-        return tuple(int(value[index:index + 2], 16) for index in (0, 2, 4))
-    fr, fg_, fb = channels(fg)
-    br, bg_, bb = channels(bg)
-    return "#%02x%02x%02x" % (
-        round(fr * alpha + br * (1 - alpha)),
-        round(fg_ * alpha + bg_ * (1 - alpha)),
-        round(fb * alpha + bb * (1 - alpha)),
-    )
+FONT_SIZES = {"small": 12, "body": 14, "action": 13, "section": 18, "brand": 23,
+              "hero": 27, "metric": 13}
 
 
 @dataclass(frozen=True)
@@ -69,88 +33,40 @@ class Palette:
     text: str
     dim: str
     muted: str
+    border: str
+    border_strong: str
+    accent: str
+    accent_hover: str
+    on_accent: str
+    accent_soft: str
     hero: str
     hero_text: str
     hero_sub: str
     hero_border: str
-    accent: str
-    accent_hover: str
-    accent_soft: str
+    hero_button: str
+    hero_button_text: str
     listen: str
     listen_soft: str
-    listen_border: str
     emerald: str
     amber: str
-    wave_idle: str
-    wave_active: str
-    border: str
-    border_strong: str
-    logo_bg1: str
-    logo_bg2: str
-    logo_fg: str
-
-
-def _palette(*, window, card, subtle, hover, text, dim, muted,
-             hero_a, hero_b, hero_text, hero_sub, hero_border,
-             accent, accent_hover, listen, listen_border,
-             emerald, amber, wave_idle, wave_active,
-             logo_bg1, logo_bg2, logo_fg,
-             border_rgba, border_strong_rgba, accent_soft_rgba,
-             listen_soft_rgba):
-    """Resolve every token to a solid hex color Tk can actually render."""
-    hero = blend(hero_a, hero_b, .5)
-    return Palette(
-        bg=window,
-        card=card,
-        subtle=subtle,
-        hover=hover,
-        text=text,
-        dim=dim,
-        muted=muted,
-        hero=hero,
-        hero_text=hero_text,
-        hero_sub=hero_sub,
-        hero_border=blend(hero_border, window, .28),
-        accent=accent,
-        accent_hover=accent_hover,
-        accent_soft=blend(accent, card, .12),
-        listen=listen,
-        listen_soft=blend(listen, card, .12),
-        listen_border=blend(listen, card, .36),
-        emerald=emerald,
-        amber=amber,
-        wave_idle=wave_idle,
-        wave_active=wave_active,
-        border=blend(border_rgba, card, .10),
-        border_strong=blend(border_strong_rgba, card, .20),
-        logo_bg1=logo_bg1,
-        logo_bg2=logo_bg2,
-        logo_fg=logo_fg,
-    )
 
 
 PALETTES = {
-    "light": _palette(
-        window="#eae6df", card="#f5f2ec", subtle="#e4dfd5", hover="#d8d2c6",
-        text="#1e2a24", dim="#48564e", muted="#6c7971",
-        hero_a="#dce8e1", hero_b="#d0e1d7", hero_text="#153a2e", hero_sub="#3b5e51",
-        hero_border="#246a53",
-        accent="#246a53", accent_hover="#1b5240", listen="#246a53", listen_border="#246a53",
-        emerald="#1f8a5b", amber="#d97706", wave_idle="#246a53", wave_active="#1f8a5b",
-        logo_bg1="#246a53", logo_bg2="#1b5240", logo_fg="#e7f4ee",
-        border_rgba="#2c352d", border_strong_rgba="#2c352d",
-        accent_soft_rgba="#246a53", listen_soft_rgba="#246a53",
+    "dark": Palette(
+        bg="#0c1521", card="#172536", subtle="#101c2a", hover="#22374a",
+        text="#edf5fa", dim="#c2d2df", muted="#9fb3c4", border="#2b3e50", border_strong="#486074",
+        accent="#93d4f6", accent_hover="#b0e2ff", on_accent="#0a2d41", accent_soft="#213e53",
+        hero="#18394e", hero_text="#f4faff", hero_sub="#c5ddea", hero_border="#355d73",
+        hero_button="#b1e8fc", hero_button_text="#102f41",
+        listen="#86e1c7", listen_soft="#1d403d", emerald="#80dec3", amber="#ffbc75",
     ),
-    "dark": _palette(
-        window="#181b1e", card="#212529", subtle="#2b3035", hover="#343a40",
-        text="#eceff1", dim="#bcc4cc", muted="#8b949e",
-        hero_a="#222a27", hero_b="#1c2622", hero_text="#eaf4ef", hero_sub="#a8c2b7",
-        hero_border="#3da87e",
-        accent="#3da87e", accent_hover="#2f926b", listen="#4cc395", listen_border="#4cc395",
-        emerald="#4cc395", amber="#f59e0b", wave_idle="#4cc395", wave_active="#4cc395",
-        logo_bg1="#2b7a5f", logo_bg2="#1f5c47", logo_fg="#e7f4ee",
-        border_rgba="#ffffff", border_strong_rgba="#ffffff",
-        accent_soft_rgba="#3da87e", listen_soft_rgba="#4cc395",
+    "light": Palette(
+        bg="#eaf0f3", card="#ffffff", subtle="#f1f5f7", hover="#dfeaf0",
+        text="#172d3a", dim="#374f5e", muted="#526b79", border="#cddbe2", border_strong="#9db2bc",
+        accent="#145e85", accent_hover="#104c6b", on_accent="#ffffff", accent_soft="#ddecf4",
+        hero="#143b53", hero_text="#f5faff", hero_sub="#d0e4ef", hero_border="#234a63",
+        hero_button="#b1e8fc", hero_button_text="#102f41",
+        listen="#09614e", listen_soft="#def3ec", emerald="#167461", amber="#935311",
     ),
 }
 
@@ -286,53 +202,33 @@ def paint_rounded_image(image, radius, fill, stroke=None, border=0):
 
 
 class LevelMeter(tk.Canvas):
-    """Gradient level meter with peak hold and a moving highlight."""
+    """Segmented RMS meter with a decaying peak marker and a fixed dBFS scale."""
 
-    def __init__(self, parent, palette, height):
-        super().__init__(parent, bg=parent.cget("bg"), height=height, bd=0, highlightthickness=0)
+    def __init__(self, parent, palette, height, *, output=False):
+        super().__init__(parent, bg=parent.cget("bg"), height=height, width=1, bd=0, highlightthickness=0)
         self.palette = palette
+        self.color = palette.emerald if output else palette.accent
         self.level = self.target = self.peak_level = 0.0
         self.peak_until = 0.0
         self.timer = None
         self.last_tick = time.monotonic()
-        self.phase = 0.0
-        self.track = self.create_polygon(0, 0, 0, 0, smooth="raw", fill=palette.subtle, outline="")
-        self.bar = self.create_polygon(0, 0, 0, 0, smooth="raw", fill=palette.emerald, outline="")
-        self.peak = self.create_line(0, 0, 0, 0, fill="#ffffff", width=2, state="hidden")
-        self.shine = self.create_rectangle(0, 0, 0, 0, fill="#ffffff", outline="", state="hidden")
-        self.bind("<Configure>", lambda _: self.draw())
+        self.segments = [self.create_rectangle(0, 0, 0, 0, outline="") for _ in range(36)]
+        self.bind("<Configure>", self.resize_segments)
+
+    def resize_segments(self, _=None):
+        width, height = self.winfo_width(), self.winfo_height()
+        step = width / len(self.segments)
+        for index, item in enumerate(self.segments):
+            self.coords(item, round(index * step), 0, max(round(index * step) + 1, round((index + 1) * step) - max(1, height // 5)), height)
+        self.draw()
 
     def draw(self):
-        width, height = self.winfo_width(), self.winfo_height()
-        self.coords(self.track, *rounded_points(0, 0, width, height, height / 2))
-        self.itemconfigure(self.bar, state="normal" if self.level else "hidden")
-        if self.level:
-            bar_width = max(height, width * self.level / 60)
-            self.coords(self.bar, *rounded_points(0, 0, bar_width, height, height / 2))
-            self.itemconfigure(self.bar, fill=self.bar_color())
-            band = max(6, width * .07)
-            x = self.phase * (bar_width + band) - band
-            if x < bar_width:
-                self.itemconfigure(self.shine, state="normal")
-                self.coords(self.shine, max(0, x), 0, min(bar_width, x + band), height)
-                self.itemconfigure(self.shine, fill=blend("#ffffff", self.bar_color(), .55))
-            else:
-                self.itemconfigure(self.shine, state="hidden")
-        else:
-            self.itemconfigure(self.shine, state="hidden")
-        self.itemconfigure(self.peak, state="normal" if self.peak_level > 0 else "hidden")
-        if self.peak_level > 0:
-            position = max(1, min(width - 1, width * self.peak_level / 60))
-            self.coords(self.peak, position, 0, position, height)
-
-    def bar_color(self):
-        p = self.palette
-        ratio = self.level / 60
-        if ratio < 0.45:
-            return p.emerald
-        if ratio < 0.80:
-            return mix_color(p.emerald, "#facc15", (ratio - 0.45) / 0.35)
-        return mix_color("#facc15", "#f97316", (ratio - 0.80) / 0.20)
+        count = len(self.segments)
+        peak = min(count - 1, int(self.peak_level / 60 * count))
+        for index, item in enumerate(self.segments):
+            lit = (index + .5) < self.level / 60 * count or (self.peak_level > 0 and index == peak)
+            color = self.palette.amber if index >= count * .9 else self.color
+            self.itemconfigure(item, fill=color if lit else self.palette.border_strong)
 
     def set_level(self, level):
         self.set_target(level, animate=False)
@@ -368,7 +264,6 @@ class LevelMeter(tk.Canvas):
             self.level = self.target
         if now > self.peak_until:
             self.peak_level = max(self.level, self.peak_level - delta * 22)
-        self.phase = (self.phase + delta * .55) % 1.0
         self.draw()
         moving = self.level != self.target or self.peak_level > self.level + .05
         if moving:
@@ -387,64 +282,6 @@ class LevelMeter(tk.Canvas):
         super().destroy()
 
 
-class WaveCanvas(tk.Canvas):
-    """Mini bar-wave animation for the hero card."""
-
-    def __init__(self, parent, width, height, palette):
-        super().__init__(parent, bg=palette.hero, width=width, height=height, bd=0, highlightthickness=0)
-        self.palette = palette
-        self.phase = 0.0
-        self.active = False
-        self.timer = None
-        self.bars = []
-        bar_w = 3
-        gap = 3
-        for i in range(14):
-            x = i * (bar_w + gap) + 2
-            bar = self.create_rectangle(x, height // 2, x + bar_w, height // 2,
-                                        fill=palette.wave_idle, outline="")
-            self.bars.append((bar, x, bar_w))
-
-    def set_active(self, active):
-        self.active = bool(active)
-
-    def start(self):
-        if self.timer is None:
-            self.tick()
-
-    def stop(self):
-        if self.timer is not None:
-            try:
-                self.after_cancel(self.timer)
-            except tk.TclError:
-                pass
-            self.timer = None
-
-    def tick(self):
-        self.timer = None
-        height = self.winfo_height()
-        if height <= 1:
-            self.timer = self.after(33, self.tick)
-            return
-        p = self.palette
-        color = p.wave_active if self.active else p.wave_idle
-        for i, (bar, x, bar_w) in enumerate(self.bars):
-            if self.active:
-                amp = 5 + abs(sin(self.phase + i * 0.55)) * 18
-            else:
-                # Idle state keeps a gentle breathing rhythm instead of a flat line.
-                amp = 3 + abs(sin(self.phase * 0.5 + i * 0.42)) * 7
-            y = (height - amp) / 2
-            self.coords(bar, x, y, x + bar_w, y + amp)
-            self.itemconfigure(bar, fill=color)
-        self.phase += 0.16 if self.active else 0.05
-        self.timer = self.after(33, self.tick)
-
-    def destroy(self):
-        self.stop()
-        super().destroy()
-
-
 class ActionButton(ttk.Button):
     def cget(self, key):
         if key == "state":
@@ -453,7 +290,7 @@ class ActionButton(ttk.Button):
 
 
 class DesktopUI:
-    """Tk controls redesigned to match clearmic_v0_6_0.html."""
+    """Build and keep the native desktop workspace in sync with the audio session."""
 
     def initialize_desktop(self, appearance_path, modes):
         self.appearance_path = appearance_path
@@ -473,13 +310,10 @@ class DesktopUI:
         self.style_serial = 0
         self.panel_surfaces = []
         self.motion = MotionController(self)
-        self.activity_mix = 0.0
-        self.diagnostics_window = None
         self.modes = tuple(modes)
-        self.selected_scenario = "self"
-        self.sim_active = False
-        self.sim_timer = None
         self.drawer_open = False
+        self.selected_tab = "devices"
+        self.output_hint = tk.StringVar(self)
         families = tkfont.families(self)
         section_family = next((family for family in ("Noto Sans SC SemiBold", "Noto Sans SC Medium")
                                if family in families), "Microsoft YaHei UI")
@@ -502,6 +336,7 @@ class DesktopUI:
         self.geometry(f"{width}x{height}+{x}+{y}")
         self.titlebar_timer = None
         self.focus_timer = None
+        self.bind_all("<MouseWheel>", self.scroll_desktop, add="+")
         self.bind("<Map>", self.schedule_titlebar, add="+")
         self.bind("<FocusIn>", self.schedule_reveal_focus, add="+")
         self.display_timer = self.after(160, self.check_display)
@@ -562,20 +397,25 @@ class DesktopUI:
             logging.warning("Could not save appearance settings", exc_info=True)
         self.rebuild_desktop()
         self.style_titlebar()
-        if self.diagnostics_window is not None:
-            self.diagnostics_window.destroy()
-            self.diagnostics_window = None
         self.sync_controls()
 
     def theme_caption(self):
-        return "切换浅色主题" if self.theme == "light" else "切换深色主题"
+        return "浅色外观" if self.theme == "dark" else "深色外观"
 
     def rebuild_desktop(self):
-        """Recreate the widget tree so every surface picks up the new palette."""
+        values = self.input_combo.cget("values"), self.output_combo.cget("values")
+        scroll = self.viewport.yview()[0]
+        levels = self.in_meter.target, self.out_meter.target
         self.destroy_content()
+        self.configure(bg=self.palette.bg)
         self.build_desktop(self.modes)
+        self.input_combo.configure(values=values[0])
+        self.output_combo.configure(values=values[1])
+        for meter, level in zip((self.in_meter, self.out_meter), levels):
+            meter.set_target(level, animate=False)
         self.style_desktop()
-        self.paint_desktop()
+        self.update_idletasks()
+        self.viewport.yview_moveto(scroll)
 
     def destroy_content(self):
         for widget in (getattr(self, "content", None), getattr(self, "viewport", None),
@@ -648,13 +488,6 @@ class DesktopUI:
         for meter in (getattr(self, "in_meter", None), getattr(self, "out_meter", None)):
             if meter is not None:
                 meter.stop_animation()
-        if getattr(self, "hero_wave", None) is not None:
-            self.hero_wave.stop()
-        self.stop_simulation()
-        if getattr(self, "meter_animation", None) is not None:
-            self.after_cancel(self.meter_animation)
-            self.meter_animation = None
-
     @staticmethod
     def client_size(outer, dpi):
         return tuple(max(1, length - border) for length, border in zip(outer, frame_size(dpi)))
@@ -692,8 +525,6 @@ class DesktopUI:
         for widget, manager, options in self.layout_options:
             if widget.winfo_exists() and widget.winfo_manager() == manager:
                 getattr(widget, manager + "_configure")(**self.scaled_options(options))
-        if self.diagnostics_window is not None:
-            self.diagnostics_window.minsize(self.px(320), self.px(120))
         self.style_desktop()
         self.paint_desktop()
         self.compact_layout = None
@@ -712,11 +543,16 @@ class DesktopUI:
                         arrowcolor=p.dim, arrowsize=self.px(10), borderwidth=0)
         style.map("ClearMic.Vertical.TScrollbar", background=[("active", p.hover)])
         self.scrollbar.configure(style="ClearMic.Vertical.TScrollbar")
+        style.configure("ClearMic.TCheckbutton", background=p.card, foreground=p.text,
+                        font=self.fonts["action"], indicatorcolor=p.subtle, focuscolor=p.accent)
+        style.map("ClearMic.TCheckbutton", background=[("active", p.card)],
+                  foreground=[("disabled", p.muted)], indicatorcolor=[("selected", p.accent)])
+
         dropdown = {"background": p.card, "foreground": p.text, "selectBackground": p.hover,
                     "selectForeground": p.text, "font": self.fonts["body"]}
         for option, value in dropdown.items():
             self.option_add(f"*TCombobox*Listbox.{option}", value)
-        for combo in (self.input_combo, self.output_combo, self.latency_combo):
+        for combo in (self.quality_combo, self.input_combo, self.output_combo, self.latency_combo):
             combo.configure(style=self.paint_combo_skin(style, p.subtle))
             listbox = f"{combo}.popdown.f.l"
             if self.tk.call("winfo", "exists", listbox):
@@ -772,10 +608,6 @@ class DesktopUI:
             self.paint_panel(surface, fill, radius, stroke)
         self.paint_buttons()
         self.paint_logo()
-        for meter in (getattr(self, "in_meter", None), getattr(self, "out_meter", None)):
-            if meter is not None:
-                meter.itemconfigure(meter.track, fill=self.palette.subtle)
-
     def label(self, parent, text="", font="body", *, color=None, **options):
         return tk.Label(parent, text=text, font=self.fonts[font], fg=color or self.palette.text,
                         bg=parent.cget("bg"), anchor="w", padx=0, pady=0, bd=0, **options)
@@ -827,52 +659,37 @@ class DesktopUI:
     def paint_button(self, button, variant, caption, width):
         p = self.palette
         hovered = round(getattr(button, "hover_mix", 0.0) * 10) / 10
-        if variant == "hero" and button.cget("text") != caption:
-            variant = "stop"
-        if button.cget("state") == "disabled":
-            bg, fg, border = p.card, p.muted, p.border_strong
+        surface = button.master.cget("bg")
+        disabled = button.cget("state") == "disabled"
+        if disabled:
+            bg, fg, border = mix_color(surface, p.subtle, .72), p.muted, p.border
         elif variant == "hero":
-            bg, fg, border = mix_color(p.accent, p.accent_hover, hovered), "#ffffff", None
-        elif variant == "stop":
-            bg, fg, border = mix_color("#10b981", "#059669", hovered), "#ffffff", None
-        elif variant == "primary":
-            bg, fg, border = mix_color(p.listen, p.accent, hovered), "#ffffff", None
+            bg, fg, border = mix_color(p.hero_button, "#ffffff", hovered * .45), p.hero_button_text, None
         elif variant == "pause":
-            bg, fg, border = mix_color(p.subtle, p.hover, hovered), p.text, p.border_strong
+            bg, fg, border = mix_color(p.hero, p.hero_border, hovered), p.hero_text, p.hero_sub
+        elif variant == "primary":
+            bg, fg, border = mix_color(p.accent, p.accent_hover, hovered), p.on_accent, None
         elif variant == "tab":
             selected = button is self.tab_buttons.get(self.selected_tab)
-            bg, fg, border = (p.card, p.accent, None) if selected else (mix_color(p.subtle, p.hover, hovered), p.dim, None)
-        elif variant == "mode":
-            selected = self.quality_var.get() == getattr(button, "mode_name", None)
-            bg, fg, border = (p.card, p.accent, None) if selected else (p.subtle, p.dim, None)
-        elif variant == "scenario":
-            selected = self.selected_scenario == getattr(button, "scene_name", None)
-            bg, fg, border = ((p.listen_soft, p.listen, p.listen_border) if selected
-                              else (mix_color(p.card, p.hover, hovered), p.dim, p.border))
+            bg, fg, border = (p.accent_soft, p.accent, p.accent) if selected else (mix_color(p.card, p.hover, hovered), p.dim, None)
         elif variant == "ab":
             original = getattr(getattr(self, "live", None), "monitor_original", None)
             raw = bool(original is not None and original.is_set())
-            selected = bool(getattr(self, "monitoring", False)) and ((button is getattr(self, "raw_btn", None)) == raw)
-            bg, fg, border = (p.hover, p.text, p.accent) if selected else (mix_color(p.card, p.hover, hovered), p.dim, mix_color(p.border, p.accent, hovered))
-        elif variant == "pill":
-            bg, fg, border = mix_color(p.card, p.hover, hovered), p.text, p.border
+            selected = self.monitoring and ((button is getattr(self, "raw_btn", None)) == raw)
+            bg, fg, border = (p.listen_soft, p.listen, p.listen) if selected else (p.card, p.dim, p.border_strong)
         elif variant == "listen":
-            if getattr(button, "listen_active", False):
-                bg, fg, border = p.amber, "#0f172a", p.amber
-            else:
-                bg, fg, border = p.listen_soft, p.listen, p.listen_border
+            bg, fg, border = mix_color(p.listen_soft, p.hover, hovered), p.listen, p.listen
         elif variant == "link":
-            bg, fg, border = mix_color(p.card, p.listen_soft, hovered), p.listen, None
+            bg, fg, border = mix_color(surface, p.hover, hovered), p.accent, None
         else:
-            bg, fg, border = mix_color(p.card, p.hover, hovered), p.text, p.border_strong
-        focused = button.cget("state") != "disabled" and self.tk.call("focus") == str(button)
+            bg, fg, border = mix_color(surface, p.hover, hovered), p.text, p.border_strong
+        focused = not disabled and self.tk.call("focus") == str(button)
         if focused:
-            border = p.accent if variant not in ("hero", "primary", "stop", "listen") else "#ffffff"
+            border = p.hero_button_text if variant == "hero" else p.accent
         font = self.fonts["action"]
         width = max(self.px(width or 0), font.measure(button.cget("text")) + self.px(24))
-        height = self.px({"hero": 40, "stop": 40, "primary": 34, "pause": 32, "tab": 28,
-                          "ab": 28, "pill": 30, "listen": 32, "mode": 28, "scenario": 26}.get(variant, 32))
-        radius, stroke = self.px(7 if variant in ("tab", "ab", "mode") else 9), self.px(2 if focused else 1)
+        height = self.px({"hero": 44, "pause": 38, "ab": 32, "tab": 34, "link": 32}.get(variant, 36))
+        radius, stroke = self.px(7), max(1, self.px(2 if focused else 1))
         key = (width, height, radius, stroke, bg, border)
         if key not in self.button_faces:
             face = tk.PhotoImage(master=self, width=width, height=height)
@@ -887,7 +704,7 @@ class DesktopUI:
                 self.paint_button(*spec)
 
     def panel(self, parent, hero=False):
-        return self.rounded_container(parent, "hero" if hero else "card", 12, 16, 14, "border")
+        return self.rounded_container(parent, "hero" if hero else "card", 14, 22, 18, "hero_border" if hero else "border")
 
     def rounded_container(self, parent, fill, radius, pad_x, pad_y, stroke=None):
         p = self.palette
@@ -911,8 +728,6 @@ class DesktopUI:
         inset = line / 2 if stroke else 0
         surface.delete("surface")
         outline = getattr(p, stroke) if stroke else ""
-        if surface is getattr(self, "hero_surface", None) and self.activity_mix:
-            outline = mix_color(p.border, p.accent, self.activity_mix)
         surface.create_polygon(*rounded_points(inset, inset, width - inset, height - inset, self.px(radius)),
                                smooth="raw", fill=getattr(p, fill), outline=outline,
                                width=line, tags="surface")
@@ -925,18 +740,6 @@ class DesktopUI:
                     meter.stop_animation()
             for button, *_ in self.button_specs:
                 self.motion.cancel(("hover", str(button)))
-        active = bool(visible and getattr(self, "live", None) and self.busy and not self.paused)
-        if getattr(self, "hero_wave", None) is not None:
-            self.hero_wave.set_active(active)
-        level = .35 + .25 * (1 + sin(time.monotonic() * 2.2)) / 2 if active and self.motion.enabled else 0.0
-        if level == self.activity_mix:
-            return
-        self.activity_mix = level
-        for spec in self.panel_surfaces:
-            if spec[0] is getattr(self, "hero_surface", None):
-                self.paint_panel(*spec)
-                break
-
     def paint_logo(self):
         icon = self.original_icon
         if icon:
@@ -954,353 +757,197 @@ class DesktopUI:
 
     def build_desktop(self, modes):
         p = self.palette
-        pack = self.place_widget
         self.viewport = tk.Canvas(self, bg=p.bg, bd=0, highlightthickness=0)
         self.scrollbar = ttk.Scrollbar(self, orient="vertical", command=self.viewport.yview)
         self.viewport.configure(yscrollcommand=self.update_scrollbar)
         self.viewport.pack(side="left", fill="both", expand=True)
-        root = self.content = tk.Frame(self.viewport, bg=p.bg)
-        self.content_window = self.viewport.create_window(0, 0, window=root, anchor="nw")
+        self.content = tk.Frame(self.viewport, bg=p.bg)
+        self.content_window = self.viewport.create_window(0, 0, window=self.content, anchor="nw")
         self.viewport.bind("<Configure>", self.resize_viewport)
-        root.bind("<Configure>", self.resize_content)
-        self.bind_all("<MouseWheel>", self.scroll_desktop, add="+")
-        root.columnconfigure(0, weight=1)
+        self.content.bind("<Configure>", self.resize_content)
         self.compact_layout = None
+        body = tk.Frame(self.content, bg=p.bg)
+        self.place_widget(body, fill="x", spacing={"padx": 24, "pady": (20, 16)})
+        self.build_header(body)
+        self.build_session(body)
 
-        # The Windows frame already provides the title bar, its window buttons
-        # and the app icon, so no simulated one is drawn here. Drawing a second
-        # one would duplicate those controls and waste a band of vertical space.
+        self.core = tk.Frame(body, bg=p.bg)
+        self.core.pack(fill="x")
+        self.mode_card, mode = self.panel(self.core)
+        self.monitor_card, monitor = self.panel(self.core)
+        self.mode_card.grid(row=0, column=0, sticky="nsew")
+        self.monitor_card.grid(row=0, column=1, sticky="nsew")
+        self.build_mode(mode, modes)
+        self.build_monitor(monitor)
 
-        # ---- body -----------------------------------------------------------
-        body = tk.Frame(root, bg=p.bg)
-        pack(body, "grid", row=0, column=0, sticky="ew", spacing={"padx": 22, "pady": (17, 14)})
-        body.columnconfigure(0, weight=1)
+        routes, route = self.panel(body)
+        self.place_widget(routes, fill="x", spacing={"pady": (14, 0)})
+        route.columnconfigure((0, 1), weight=1, uniform="route")
+        for col, caption, variable in ((0, "输入麦克风", self.mic_hint), (1, "处理输出", self.output_hint)):
+            field = tk.Frame(route, bg=p.card)
+            self.place_widget(field, "grid", row=0, column=col, sticky="nsew", spacing={"padx": (0, 12)})
+            self.label(field, caption, "small", color=p.muted).pack(anchor="w")
+            detail = self.flow(field, variable, None, font="body", color=p.text)
+            self.place_widget(detail, fill="x", spacing={"pady": (3, 0)})
+        self.settings_btn = self.button(route, "设备与设置", self.toggle_settings)
+        self.settings_btn.grid(row=0, column=2, sticky="e")
+        self.update_mic_hint()
+        self.update_output_hint()
 
-        # ---- header ---------------------------------------------------------
+        self.settings_card, settings = self.panel(body)
+        head = tk.Frame(settings, bg=p.card)
+        head.pack(fill="x")
+        self.label(head, "工作台设置", "section").pack(side="left")
+        tabs = tk.Frame(head, bg=p.card)
+        tabs.pack(side="right")
+        self.settings_pages = {}
+        self.tab_buttons = {}
+        for key, caption in (("devices", "设备"), ("ptt", "传声"), ("diagnostics", "性能"), ("recordings", "对比录音")):
+            tab = self.button(tabs, caption, lambda key=key: self.select_settings_tab(key), "tab")
+            self.place_widget(tab, side="left", spacing={"padx": (4, 0)})
+            self.tab_buttons[key] = tab
+            self.settings_pages[key] = tk.Frame(settings, bg=p.card)
+        self.rule(settings, spacing={"pady": (12, 14)})
+        self.build_settings()
+        self.select_settings_tab(self.selected_tab)
+        self.footer = tk.Frame(body, bg=p.bg)
+        self.place_widget(self.footer, fill="x", spacing={"pady": (14, 0)})
+        self.label(self.footer, "实时音频仅在本机处理", "small", color=p.muted).pack(side="left")
+        self.label(self.footer, f"ClearMic  /  {DISPLAY_VERSION}", "metric", color=p.muted).pack(side="right")
+        if self.drawer_open:
+            self.show_settings_card(scroll=False)
+        self.sync_controls()
+
+    def build_header(self, body):
+        p = self.palette
         header = tk.Frame(body, bg=p.bg)
-        header.grid(row=0, column=0, sticky="ew")
-        header.columnconfigure(1, weight=1)
-        brand_cluster = tk.Frame(header, bg=p.bg)
-        brand_cluster.grid(row=0, column=0, sticky="w")
-        self.logo_label = self.label(brand_cluster)
+        header.pack(fill="x")
+        self.logo_label = self.label(header)
         icon_path = Path(__file__).parent / "assets" / "muter.png"
         self.original_icon = tk.PhotoImage(file=icon_path) if icon_path.is_file() else None
         if self.original_icon:
             self.iconphoto(True, self.original_icon)
             self.paint_logo()
-        self.logo_label.pack(side="left", padx=(0, self.px(10)))
-        brand_text = tk.Frame(brand_cluster, bg=p.bg)
-        brand_text.pack(side="left")
-        brand_title = tk.Frame(brand_text, bg=p.bg)
-        brand_title.pack(anchor="w")
-        self.label(brand_title, APP_NAME, "brand").pack(side="left")
-        self.brand_tag = tk.Label(brand_title, text="声纹净音", font=self.fonts["small"], fg=p.accent,
-                                  bg=p.accent_soft, padx=self.px(7), pady=self.px(2), bd=0)
-        self.brand_tag.pack(side="left", padx=self.px(7))
-        self.label(brand_text, "本机实时人声隔离 · 会议低延迟净化", "small", color=p.muted).pack(
-            anchor="w", pady=(self.px(3), 0))
+            self.place_widget(self.logo_label, side="left", spacing={"padx": (0, 10)})
+        self.label(header, APP_NAME, "brand").pack(side="left")
+        separator = tk.Frame(header, bg=p.border_strong)
+        self.set_pixels(separator, width=1, height=18)
+        self.place_widget(separator, side="left", spacing={"padx": 12})
+        self.label(header, "语音工作台", "body", color=p.dim).pack(side="left")
+        self.diag_btn = self.button(header, "性能诊断", self.show_diagnostics)
+        self.diag_btn.pack(side="right")
+        self.theme_btn = self.button(header, self.theme_caption(), self.toggle_theme, "link")
+        self.place_widget(self.theme_btn, side="right", spacing={"padx": (0, 8)})
 
-        header_tools = tk.Frame(header, bg=p.bg)
-        header_tools.grid(row=0, column=1, sticky="e")
-        self.theme_btn = self.button(header_tools, "深色主题", self.toggle_theme, "pill", width=84)
-        self.theme_btn.pack(side="left", padx=self.px(4))
-        self.diag_btn = self.button(header_tools, "性能正常 · --", self.show_diagnostics, "pill", width=112)
-        self.diag_btn.pack(side="left", padx=self.px(4))
-        self.settings_btn = self.button(header_tools, "高级设置", self.toggle_settings, "pill", width=84)
-        self.settings_btn.pack(side="left", padx=self.px(4))
-
-        # ---- hero -----------------------------------------------------------
+    def build_session(self, body):
+        p = self.palette
         shell, hero = self.panel(body, hero=True)
-        self.hero_surface = self.panel_surfaces[-1][0]
-        pack(shell, "grid", row=1, column=0, sticky="ew", spacing={"pady": (14, 12)})
+        self.place_widget(shell, fill="x", spacing={"pady": (18, 14)})
         hero.columnconfigure(0, weight=1)
-        hero_info = tk.Frame(hero, bg=p.hero)
-        hero_info.grid(row=0, column=0, sticky="w")
-        self.state_badge = self.label(hero_info, "●  正在准备", "action", color=p.emerald)
-        self.state_badge.pack(anchor="w")
-        hero_title_row = tk.Frame(hero_info, bg=p.hero)
-        hero_title_row.pack(fill="x", pady=(self.px(9), 0))
-        self.label(hero_title_row, "会议降噪", "hero", color=p.hero_text).pack(side="left")
-        self.hero_status = tk.Label(hero_title_row, textvariable=self.status_var,
-                                    font=self.fonts["body"], fg=p.hero_sub, bg=p.hero,
-                                    anchor="w", bd=0, justify="left", wraplength=0)
-        self.hero_status.pack(side="left", fill="x", expand=True, padx=(self.px(10), 0))
-        hero_actions = tk.Frame(hero, bg=p.hero)
-        hero_actions.grid(row=0, column=1, sticky="e", padx=(self.px(20), 0))
-        self.hero_wave = WaveCanvas(hero_actions, self.px(88), self.px(30), p)
-        self.hero_wave.pack(side="left")
-        self.hero_wave.start()
-        self.mute_btn = self.button(hero_actions, "暂停传声", self.toggle_mute, "pause", width=92)
-        self.mute_btn.pack(side="left", padx=(self.px(12), 0))
-        self.quick_btn = self.button(hero_actions, "开启会议降噪", self.toggle_conference, "hero", width=140)
-        self.quick_btn.pack(side="left", padx=(self.px(10), 0))
+        heading = tk.Frame(hero, bg=p.hero)
+        heading.grid(row=0, column=0, sticky="w")
+        self.label(heading, "会议麦克风", "hero", color=p.hero_text).pack(side="left")
+        self.state_badge = self.label(heading, "", "small", color=p.hero_button)
+        self.place_widget(self.state_badge, side="left", spacing={"padx": (14, 0)})
+        self.hero_status = self.flow(hero, self.status_var, None, font="body", color=p.hero_sub)
+        self.place_widget(self.hero_status, "grid", row=1, column=0, sticky="ew", spacing={"pady": (6, 0)})
+        actions = tk.Frame(hero, bg=p.hero)
+        self.place_widget(actions, "grid", row=0, column=1, rowspan=2, sticky="e", spacing={"padx": (18, 0)})
+        self.quick_btn = self.button(actions, "开启会议降噪", self.toggle_conference, "hero", width=144)
+        self.quick_btn.pack(side="left")
+        self.mute_btn = self.button(actions, "暂停传声", self.toggle_mute, "pause")
 
-        # ---- workspace ------------------------------------------------------
-        core = self.core = tk.Frame(body, bg=p.bg)
-        pack(core, "grid", row=2, column=0, sticky="ew", spacing={"pady": (0, 12)})
-        core.columnconfigure(0, weight=57, uniform="cards")
-        core.columnconfigure(1, weight=43, uniform="cards")
-        left, mode = self.panel(core)
-        right, monitor = self.panel(core)
-        self.mode_card, self.monitor_card = left, right
-        left.grid(row=0, column=0, sticky="nsew")
-        right.grid(row=0, column=1, sticky="nsew")
-
-        # mode card
-        mode_head = tk.Frame(mode, bg=p.card)
-        mode_head.pack(fill="x")
-        self.section_heading(mode_head, "处理模式与声纹").pack(side="left")
-        self.mode_tag = self.label(mode_head, "", "small", color=p.muted)
-        self.mode_tag.pack(side="right")
-        pill_slot, pill_body = self.rounded_container(mode, "subtle", 9, 4, 4)
-        pill_slot.pack(fill="x", pady=(self.px(13), 0))
-        self.mode_pill_buttons = []
-        for mode_name in modes:
-            caption = MODE_SHORT_NAMES.get(mode_name, mode_name)
-            btn = self.button(pill_body, caption, lambda m=mode_name: self.select_mode(m), "mode",
-                              width=max(0, self.fonts["action"].measure(caption) + self.px(20)))
-            btn.mode_name = mode_name
-            btn.pack(side="left", expand=True, fill="both")
-            self.mode_pill_buttons.append((btn, mode_name))
-        self.mode_desc = tk.Label(mode, textvariable=self.mode_hint, font=self.fonts["body"],
-                               fg=p.dim, bg=p.card, anchor="w", bd=0, justify="left")
-        self.mode_desc.pack(fill="x", pady=(self.px(10), 0))
-        self.rule(mode, spacing={"pady": (self.px(23), self.px(13))})
-
-        sample_box = tk.Frame(mode, bg=p.subtle)
-        sample_box.pack(fill="x")
-        self.set_pixels(sample_box, height=62)
-        sample_meta = tk.Frame(sample_box, bg=p.subtle)
-        sample_meta.place(relx=0.0, rely=0.5, anchor="w", x=self.px(12))
-        self.voice_dot = tk.Canvas(sample_meta, width=self.px(8), height=self.px(8),
-                                   bg=p.subtle, bd=0, highlightthickness=0)
-        self.voice_dot.pack(side="left")
-        self._draw_status_dot(self.voice_dot, p.emerald)
-        voice_title = tk.Frame(sample_meta, bg=p.subtle)
-        voice_title.pack(side="left", padx=(self.px(6), 0))
-        self.voice_summary = tk.Label(voice_title, textvariable=self.voice_summary_var,
-                                      font=self.fonts["action"], fg=p.text, bg=p.subtle,
-                                      anchor="w", bd=0)
+    def build_mode(self, mode, modes):
+        p = self.palette
+        self.section_heading(mode, "声音处理", "sliders").pack(anchor="w")
+        self.place_widget(self.label(mode, "处理模式", "small", color=p.dim), anchor="w",
+                          spacing={"pady": (14, 5)})
+        self.quality_combo = self.combobox(mode, textvariable=self.quality_var, values=modes, width=15)
+        self.quality_combo.bind("<<ComboboxSelected>>", self.change_model)
+        self.quality_combo.pack(fill="x")
+        self.mode_desc = self.flow(mode, self.mode_hint, None, font="body")
+        self.place_widget(self.mode_desc, fill="x", spacing={"pady": (7, 0)})
+        self.rule(mode, spacing={"pady": (15, 12)})
+        self.voice_summary = self.label(mode, "", "action", textvariable=self.voice_summary_var)
         self.voice_summary.pack(anchor="w")
-        self.voice_detail = tk.Label(sample_meta, textvariable=self.voice_var,
-                                     font=self.fonts["small"], fg=p.muted, bg=p.subtle,
-                                     anchor="w", bd=0)
-        self.voice_detail.pack(side="left", padx=(self.px(8), 0))
-        sample_actions = tk.Frame(sample_box, bg=p.subtle)
-        sample_actions.place(relx=1.0, rely=0.5, anchor="e", x=-self.px(12))
-        self.voice_btn = self.button(sample_actions, "重录", self.enroll, width=54)
+        self.voice_detail = self.flow(mode, self.voice_var, None, font="small", color=p.muted)
+        self.place_widget(self.voice_detail, fill="x", spacing={"pady": (4, 8)})
+        actions = tk.Frame(mode, bg=p.card)
+        actions.pack(fill="x")
+        self.voice_btn = self.button(actions, "录入我的声音", self.enroll)
         self.voice_btn.pack(side="left")
-        self.manage_btn = self.button(sample_actions, "管理", self.show_sample_menu, width=54)
-        self.manage_btn.pack(side="left", padx=(self.px(7), 0))
-        self.sample_menu = tk.Menu(sample_box, tearoff=False, font=self.fonts["body"], bg=p.card,
-                                    fg=p.text, activebackground=p.hover, activeforeground=p.text,
-                                    disabledforeground=p.muted, bd=0)
+        self.manage_btn = self.button(actions, "管理样本", self.show_sample_menu, "link")
+        self.place_widget(self.manage_btn, side="left", spacing={"padx": (4, 0)})
+        self.sample_menu = tk.Menu(mode, tearoff=False, font=self.fonts["body"], bg=p.card,
+                                   fg=p.text, activebackground=p.hover, activeforeground=p.text,
+                                   disabledforeground=p.muted, bd=0)
         self.sample_menu.add_command(label="导入声音 WAV", command=self.import_voice)
         self.sample_menu.add_command(label="清除声音样本", command=self.delete_voice)
-        self.sample_menu.add_command(label="选段详情", command=self.voice_info)
+        self.sample_menu.add_command(label="查看选段详情", command=self.voice_info)
 
-        # monitor card
-        monitor_head = tk.Frame(monitor, bg=p.card)
-        monitor_head.pack(fill="x")
-        head_left = tk.Frame(monitor_head, bg=p.card)
-        head_left.pack(side="left", fill="x", expand=True)
-        self.section_heading(head_left, "耳机实时试听", teal=True).pack(anchor="w")
-        self.monitor_hint = tk.Label(head_left, textvariable=self.test_var, font=self.fonts["small"],
-                                     fg=p.muted, bg=p.card, anchor="w", bd=0, justify="left")
-        self.monitor_hint.pack(anchor="w", pady=(self.px(5), 0))
-        self.test_btn = self.button(monitor_head, "开启实时试听", self.toggle_monitor, "listen", width=118)
-        self.test_btn.pack(side="right")
-        self.rule(monitor, spacing={"pady": (self.px(15), self.px(12))})
-        level_heading = tk.Frame(monitor, bg=p.card)
-        level_heading.pack(fill="x")
-        self.label(level_heading, "音频电平监控", "action", color=p.text).pack(side="left")
-        self.sim_btn = self.button(level_heading, "模拟说话测试", self.toggle_simulation, "link")
-        self.sim_btn.pack(side="right")
-        self.ab_row = tk.Frame(level_heading, bg=p.card)
-        self.raw_btn = self.button(self.ab_row, "原声", lambda: self.monitor_choice(True), "ab", width=46)
-        self.raw_btn.pack(side="left")
-        self.clean_btn = self.button(self.ab_row, "降噪后", lambda: self.monitor_choice(False), "ab", width=56)
-        self.clean_btn.pack(side="left", padx=(self.px(5), 0))
-        scenario_row = tk.Frame(monitor, bg=p.card)
-        scenario_row.pack(fill="x", pady=(self.px(10), 0))
-        self.label(scenario_row, "测试场景:", "small", color=p.muted).pack(side="left")
-        self.scenario_buttons = {}
-        for scene, caption in (("self", "本人说话"), ("other", "旁人干扰"), ("both", "同时讲话")):
-            btn = self.button(scenario_row, caption, lambda s=scene: self.select_scenario(s), "scenario")
-            btn.scene_name = scene
-            btn.pack(side="left", padx=(self.px(6), 0))
-            self.scenario_buttons[scene] = btn
-        self.level_panel = tk.Frame(monitor, bg=p.card)
-        self.level_panel.pack(fill="x", pady=(self.px(12), 0))
-        for title, attr, value in (("麦克风", "in_meter", self.input_level),
-                                   ("处理输出", "out_meter", self.output_level)):
-            line = tk.Frame(self.level_panel, bg=p.card)
-            line.pack(fill="x", pady=(self.px(13), self.px(7)))
+    def build_monitor(self, monitor):
+        p = self.palette
+        head = tk.Frame(monitor, bg=p.card)
+        head.pack(fill="x")
+        self.section_heading(head, "信号监听", "headphones").pack(side="left")
+        self.label(head, "dBFS", "metric", color=p.muted).pack(side="right")
+        shell, display = self.rounded_container(monitor, "subtle", 9, 14, 11)
+        self.place_widget(shell, fill="x", spacing={"pady": (14, 12)})
+        for title, attr, value in (("麦克风输入", "in_meter", self.input_level),
+                                   ("实际输出", "out_meter", self.output_level)):
+            line = tk.Frame(display, bg=p.subtle)
+            self.place_widget(line, fill="x", spacing={"pady": (0 if attr == "in_meter" else 9, 4)})
             self.label(line, title, "small", color=p.dim).pack(side="left")
-            self.label(line, font="metric", color=p.dim, textvariable=value).pack(side="right")
-            if attr == "in_meter":
-                self.mic_name_label = self.label(line, "", "small", color=p.muted)
-                self.mic_name_label.pack(side="left", padx=(self.px(6), 0))
-            meter = LevelMeter(self.level_panel, p, self.px(9))
-            self.set_pixels(meter, height=9)
+            self.label(line, font="metric", color=p.text, textvariable=value).pack(side="right")
+            meter = LevelMeter(display, p, self.px(8), output=attr == "out_meter")
+            self.set_pixels(meter, height=8)
             meter.pack(fill="x")
             setattr(self, attr, meter)
-        scale = tk.Frame(self.level_panel, bg=p.card)
-        scale.pack(fill="x")
-        for text in ("-60", "-40", "-20", "-6", "0 dB"):
-            self.label(scale, text, "small", color=p.muted).pack(
-                side="left", expand=text != "-60")
+        scale = tk.Frame(display, bg=p.subtle)
+        self.set_pixels(scale, height=18)
+        self.place_widget(scale, fill="x", spacing={"pady": (4, 0)})
+        for level in (-60, -40, -20, 0):
+            anchor = "w" if level == -60 else "e" if level == 0 else "center"
+            self.label(scale, str(level), "small", color=p.muted).place(
+                relx=(level + 60) / 60, rely=.5, anchor=anchor)
+        self.label(monitor, "戴上耳机，可实时切换原声和处理后的声音。", "small", color=p.muted).pack(anchor="w")
+        controls = tk.Frame(monitor, bg=p.card)
+        self.place_widget(controls, fill="x", spacing={"pady": (9, 0)})
+        self.test_btn = self.button(controls, "开启实时试听", self.toggle_monitor, "listen")
+        self.test_btn.pack(side="left")
+        self.ab_row = tk.Frame(controls, bg=p.card)
+        self.raw_btn = self.button(self.ab_row, "原声", lambda: self.monitor_choice(True), "ab")
+        self.raw_btn.pack(side="left")
+        self.clean_btn = self.button(self.ab_row, "处理后", lambda: self.monitor_choice(False), "ab")
+        self.place_widget(self.clean_btn, side="left", spacing={"padx": (4, 0)})
 
-        # ---- quick device bar ----------------------------------------------
-        quick_bar = tk.Frame(body, bg=p.card)
-        self.set_pixels(quick_bar, height=44)
-        pack(quick_bar, "grid", row=3, column=0, sticky="ew", spacing={"pady": (0, 12)})
-        quick_inner = tk.Frame(quick_bar, bg=p.card)
-        quick_inner.place(relx=0.0, rely=0.5, anchor="w", x=self.px(12))
-        self.quick_mic_label = self.label(quick_inner, "输入: —", "small", color=p.text)
-        self.quick_mic_label.pack(side="left", padx=(0, self.px(14)))
-        self.quick_out_label = self.label(quick_inner, "输出: —", "small", color=p.text)
-        self.quick_out_label.pack(side="left")
-        self.quick_expand_btn = self.button(quick_bar, "设备与 PTT 设置 ▾", self.toggle_settings, width=130)
-        self.quick_expand_btn.place(relx=1.0, rely=0.5, anchor="e", x=-self.px(12))
-
-        # ---- advanced drawer ------------------------------------------------
-        self.settings_card, settings_body = self.panel(body)
-        pack(self.settings_card, "grid", row=4, column=0, sticky="ew")
-        self.settings_card.grid_remove()  # the drawer starts collapsed
-        settings = tk.Frame(settings_body, bg=p.card)
-        settings.pack(fill="x", expand=True)
-        settings_head = tk.Frame(settings, bg=p.card)
-        settings_head.pack(fill="x")
-        self.section_heading(settings_head, "高级设置").pack(side="left")
-        tab_slot, tabs = self.rounded_container(settings_head, "subtle", 9, 4, 4)
-        tab_slot.pack(side="right")
-        self.selected_tab = "devices"
-        self.settings_pages = {}
-        self.tab_buttons = {}
-        for key, caption in (("devices", "音频设备"), ("ptt", "传声控制 (PTT)"), ("diagnostics", "缓冲与诊断")):
-            tab = self.button(tabs, caption, lambda key=key: self.select_settings_tab(key), "tab")
-            tab.pack(side="left")
-            self.tab_buttons[key] = tab
-            self.settings_pages[key] = tk.Frame(settings, bg=p.card)
-        self.rule(settings, spacing={"pady": (self.px(13), self.px(13))})
-        self.build_settings()
-
-        # ---- footer ---------------------------------------------------------
-        footer = tk.Frame(body, bg=p.bg)
-        pack(footer, "grid", row=5, column=0, sticky="ew", spacing={"pady": (self.px(14), self.px(15))})
-        self.label(footer, "本机处理 · 实时音频不保存 · 关闭窗口后在托盘运行", "small", color=p.muted).pack(side="left")
-        self.label(footer, f"WINDOWS / {DISPLAY_VERSION}", "metric", color=p.muted).pack(side="right")
-
-        self.select_settings_tab("devices")
-        if self.drawer_open:
-            self.settings_card.grid()
-            self.settings_btn.configure(text="收起设置")
-            self.quick_expand_btn.configure(text="收起高级设置 ▲")
-        self.sync_controls()
-    # ---------------------------------------------------------------- pieces
-
-    def section_heading(self, parent, text, teal=False):
-        group = tk.Frame(parent, bg=parent.cget("bg"))
-        marker = tk.Frame(group, bg=self.palette.listen if teal else self.palette.accent)
-        self.set_pixels(marker, width=4, height=15)
-        marker.pack(side="left", padx=(0, self.px(8)))
-        self.label(group, text, "section").pack(side="left")
-        return group
-
-    def _paint_mark(self, canvas, size, radius=None):
-        """Draw the ClearMic mark: a rounded tile with four voice bars."""
-        canvas.delete("all")
+    def section_heading(self, parent, title, icon):
         p = self.palette
-        radius = radius if radius is not None else size // 4
-        canvas.create_polygon(*rounded_points(1, 1, size - 1, size - 1, radius),
-                              smooth="raw", fill=p.logo_bg1, outline="")
-        bar_w = max(1, size // 8)
-        gap = max(1, size // 13)
-        total = 4 * bar_w + 3 * gap
-        x0 = (size - total) // 2
-        for i, ratio in enumerate((0.42, 0.72, 0.58, 0.32)):
-            h = max(2, int((size - 6) * ratio))
-            x = x0 + i * (bar_w + gap)
-            y = (size - h) // 2
-            canvas.create_rectangle(x, y, x + bar_w, y + h, fill=p.logo_fg, outline="")
-
-    def _draw_status_dot(self, canvas, color):
-        size = max(6, canvas.winfo_width() or 8)
-        canvas.delete("all")
-        canvas.create_oval(1, 1, size - 1, size - 1, fill=color, outline="")
-
-    def _titlebar_minimize(self):
-        self.iconify()
-
-    def _toggle_width(self):
-        """Widen or narrow the window; bound to the native maximise button."""
-        import win32con
-        import win32gui
-
-        current = self.logical_size[0]
-        target = 860 if current >= 1000 else 1020
-        self.logical_size = (target, self.logical_size[1])
-        hwnd = top_level_handle(self)
-        x, y, right, bottom = win32gui.GetWindowRect(hwnd)
-        outer_w, outer_h = right - x, bottom - y
-        new_w = int(target * self.ui_scale + (outer_w - self.winfo_width()))
-        win32gui.SetWindowPos(hwnd, 0, x, y, new_w, outer_h,
-                              win32con.SWP_NOZORDER | win32con.SWP_NOACTIVATE)
-
-    def select_mode(self, mode):
-        if self.quality_var.get() == mode:
-            return
-        self.quality_var.set(mode)
-        self.change_model()
-
-    def select_scenario(self, scene):
-        self.selected_scenario = scene
-        self.paint_buttons()
-
-    def toggle_simulation(self):
-        self.sim_active = not self.sim_active
-        self.sim_btn.configure(text="停止模拟说话" if self.sim_active else "模拟说话测试")
-        self.paint_buttons()
-        if self.sim_active:
-            self.sim_phase = 0.0
-            self.sim_timer = self.after(33, self.simulate_levels)
-        else:
-            self.stop_simulation()
-
-    def stop_simulation(self):
-        if self.sim_timer is not None:
-            try:
-                self.after_cancel(self.sim_timer)
-            except tk.TclError:
-                pass
-            self.sim_timer = None
-        if getattr(self, "live", None) is None and not self.busy:
-            self.show_levels()
-
-    def simulate_levels(self):
-        self.sim_timer = None
-        if not self.sim_active:
-            return
-        phase = getattr(self, "sim_phase", 0.0)
-        self.sim_phase = phase + 0.16
-        pulse = max(0.0, sin(phase * 1.4)) * 18
-        jitter = sin(phase * 2.7) * 9
-        scene = self.selected_scenario
-        mode = self.quality_var.get()
-        if scene == "self":
-            in_level = min(94, max(28, 46 + pulse + jitter))
-            out_level = min(86, max(22, in_level * 0.78))
-        elif scene == "other":
-            in_level = min(86, max(26, 48 + pulse * 0.7 + jitter))
-            out_level = in_level * 0.68 if mode == "环境降噪" else max(4, 8 + abs(jitter))
-        else:
-            in_level = min(96, max(40, 58 + pulse + jitter))
-            out_level = min(80, max(26, 42 + pulse * 0.6 + jitter * 0.5))
-        in_db = -60 + (in_level / 100) * 56
-        out_db = -60 + (out_level / 100) * 56
-        self.show_levels(input_db=in_db, output_db=out_db)
-        self.sim_timer = self.after(33, self.simulate_levels)
+        group = tk.Frame(parent, bg=p.card)
+        color = p.listen if icon == "headphones" else p.accent
+        surface = p.listen_soft if icon == "headphones" else p.accent_soft
+        glyph = tk.Canvas(group, bg=surface, highlightthickness=0, bd=0)
+        self.set_pixels(glyph, width=28, height=28)
+        def draw(_):
+            size = glyph.winfo_width() / 28
+            glyph.delete("all")
+            def path(*coords):
+                glyph.create_line(*(c*size for c in coords), fill=color, width=max(1, round(1.6*size)),
+                                  capstyle="round", joinstyle="round")
+            if icon == "headphones":
+                glyph.create_arc(7*size, 6*size, 21*size, 22*size, start=0, extent=180,
+                                 outline=color, width=max(1, round(1.6*size)), style="arc")
+                path(7, 14, 7, 20, 10, 20, 10, 14, 7, 14)
+                path(21, 14, 21, 20, 18, 20, 18, 14, 21, 14)
+            else:
+                for x, y in ((8, 12), (14, 17), (20, 10)):
+                    path(x, 7, x, y - 2)
+                    path(x, y + 2, x, 21)
+                    path(x-2, y, x+2, y)
+        glyph.bind("<Configure>", draw)
+        self.place_widget(glyph, side="left", spacing={"padx": (0, 9)})
+        self.label(group, title, "section").pack(side="left")
+        return group
 
     def monitor_choice(self, original):
         self.set_monitor_audio(original)
@@ -1353,12 +1000,12 @@ class DesktopUI:
             self.viewport.yview_moveto(max(0, target) / max(1, self.content.winfo_height()))
 
     def arrange_cards(self, width):
-        compact = width < self.px(640)
+        compact = width < self.px(850)
         if compact == self.compact_layout:
             return
         self.compact_layout = compact
-        self.core.columnconfigure(0, weight=1 if compact else 57, uniform="" if compact else "cards")
-        self.core.columnconfigure(1, weight=0 if compact else 43, uniform="" if compact else "cards")
+        self.core.columnconfigure(0, weight=1 if compact else 54, uniform="" if compact else "cards")
+        self.core.columnconfigure(1, weight=0 if compact else 46, uniform="" if compact else "cards")
         self.mode_card.grid_configure(row=0, column=0, padx=(0, 0 if compact else self.px(7)))
         self.monitor_card.grid_configure(row=1 if compact else 0, column=0 if compact else 1,
                                          padx=(0 if compact else self.px(7), 0),
@@ -1380,85 +1027,79 @@ class DesktopUI:
     def build_settings(self):
         p = self.palette
         pack = self.place_widget
-        devices, ptt, latency = (self.settings_pages[key] for key in ("devices", "ptt", "diagnostics"))
-        row = tk.Frame(devices, bg=p.card)
-        row.pack(fill="x")
-        row.columnconfigure((0, 1), weight=1, uniform="devices")
+        devices, ptt, latency, recordings = (self.settings_pages[key]
+            for key in ("devices", "ptt", "diagnostics", "recordings"))
+        fields = tk.Frame(devices, bg=p.card)
+        fields.pack(fill="x")
+        fields.columnconfigure((0, 1), weight=1, uniform="devices")
         for col, title, attr, variable in (
             (0, "输入麦克风", "input_combo", self.input_var),
-            (1, "会议输出 · 虚拟声卡", "output_combo", self.output_var),
+            (1, "处理输出设备", "output_combo", self.output_var),
         ):
             inset = (0, 8) if col == 0 else (8, 0)
-            pack(self.label(row, title, "small", color=p.muted), "grid", row=0, column=col,
+            pack(self.label(fields, title, "small", color=p.dim), "grid", row=0, column=col,
                  sticky="w", spacing={"padx": inset})
-            combo = self.combobox(row, textvariable=variable, width=12)
-            pack(combo, "grid", row=1, column=col, sticky="ew",
-                 spacing={"padx": inset, "pady": (self.px(7), 0)})
+            combo = self.combobox(fields, textvariable=variable, width=12)
+            pack(combo, "grid", row=1, column=col, sticky="ew", spacing={"padx": inset, "pady": (5, 0)})
             setattr(self, attr, combo)
         self.output_combo.bind("<<ComboboxSelected>>", lambda _: self.update_route())
-        self.rule(devices, spacing={"pady": (self.px(13), self.px(12))})
+        pack(self.flow(devices, self.route_var, None, font="small"), fill="x", spacing={"pady": (8, 10)})
         actions = tk.Frame(devices, bg=p.card)
         actions.pack(fill="x")
-        self.cable_btn = self.button(actions, "检查虚拟麦克风", self.cable_help)
-        self.cable_btn.pack(side="right")
         self.refresh_btn = self.button(actions, "刷新设备", self.refresh_devices)
-        pack(self.refresh_btn, side="right", spacing={"padx": (0, self.px(8))})
-        pack(self.flow(actions, self.route_var, None, font="small"), side="left", fill="x", expand=True,
-             spacing={"padx": (0, self.px(12))})
+        self.refresh_btn.pack(side="left")
+        self.cable_btn = self.button(actions, "检查虚拟麦克风", self.cable_help, "link")
+        pack(self.cable_btn, side="left", spacing={"padx": (6, 0)})
 
-        ptt_row = tk.Frame(ptt, bg=p.card)
-        ptt_row.pack(fill="x")
-        ptt_meta = tk.Frame(ptt_row, bg=p.subtle)
-        ptt_meta.pack(side="left", fill="both", expand=True, padx=(0, self.px(10)))
-        self.label(ptt_meta, "启用按键说话 (Push-to-Talk)", "action", color=p.text).pack(
-            anchor="w", padx=(self.px(12), 0), pady=(self.px(10), 0))
-        self.label(ptt_meta, "仅在按住右 Ctrl 时向会议输出声音，松开自动静音", "small",
-                   color=p.muted).pack(anchor="w", padx=(self.px(12), 0), pady=(0, self.px(10)))
-        self.ptt_switch = tk.Canvas(ptt_row, bg=p.card, bd=0, highlightthickness=0, cursor="hand2")
-        self.set_pixels(self.ptt_switch, width=36, height=20)
-        self.ptt_switch.pack(side="right", padx=(0, self.px(12)))
-        self.ptt_var.trace_add("write", self._draw_ptt_switch)
-        self.ptt_switch.bind("<Button-1>", self._toggle_ptt)
+        self.ptt_switch = ttk.Checkbutton(ptt, text="按住右 Ctrl 传声", variable=self.ptt_var,
+                                          style="ClearMic.TCheckbutton", takefocus=True)
+        self.ptt_switch.pack(anchor="w")
+        self.ptt_switch.bind("<Return>", lambda _: self.ptt_switch.invoke())
+        pack(self.label(ptt, "开启后，会议仅在按住右 Ctrl 或下方按钮时传声。", "small", color=p.muted),
+             anchor="w", spacing={"pady": (4, 12)})
         controls = tk.Frame(ptt, bg=p.card)
-        controls.pack(fill="x", pady=(self.px(12), 0))
+        controls.pack(fill="x")
         self.start_btn = self.button(controls, "手动开始", self.start_live)
         self.start_btn.pack(side="left")
-        self.stop_btn = self.button(controls, "停止", self.stop)
-        pack(self.stop_btn, side="left", spacing={"padx": self.px(8)})
+        self.stop_btn = self.button(controls, "停止处理", self.stop)
+        pack(self.stop_btn, side="left", spacing={"padx": 8})
         self.hold_btn = self.button(controls, "按住传声", lambda: None)
         self.hold_btn.pack(side="left")
         self.hold_btn.bind("<ButtonPress-1>", lambda _: setattr(self, "hold_pressed", True))
-        self.hold_btn.bind("<ButtonRelease-1>", lambda _: setattr(self, "hold_pressed", False))
-        self.hold_btn.bind("<Leave>", lambda _: setattr(self, "hold_pressed", False), add="+")
+        for event in ("<ButtonRelease-1>", "<Leave>", "<FocusOut>"):
+            self.hold_btn.bind(event, lambda _: setattr(self, "hold_pressed", False), add="+")
 
-        self.label(latency, "输出缓冲策略", "small", color=p.muted).pack(anchor="w")
-        self.latency_combo = self.combobox(latency, textvariable=self.latency_var, width=28,
-                                           values=("低延迟 · 60 ms 缓冲", "均衡 · 80 ms 缓冲", "稳健 · 160 ms 缓冲"))
-        pack(self.latency_combo, anchor="w", spacing={"pady": (self.px(7), self.px(11))})
-        self.label(latency, "设备稳定时可降低缓冲；出现断续或爆音时，优先使用「稳健」。", "small",
-                   color=p.muted).pack(anchor="w")
-        pack(self.label(latency, "这里设置的是输出缓冲，实际总延迟还包括模型与音频设备。", "small",
-                        color=p.muted), anchor="w", spacing={"pady": (self.px(6), 0)})
+        top = tk.Frame(latency, bg=p.card)
+        top.pack(fill="x")
+        self.label(top, "输出缓冲", "action").pack(side="left")
+        self.latency_combo = self.combobox(top, textvariable=self.latency_var, width=24,
+                            values=("低延迟 · 60 ms 缓冲", "均衡 · 80 ms 缓冲", "稳健 · 160 ms 缓冲"))
+        pack(self.latency_combo, side="left", spacing={"padx": 12})
+        self.button(top, "导出诊断", self.export_diagnostics).pack(side="right")
+        pack(self.label(latency, "出现断续时可增加缓冲。总延迟还包括模型和音频设备的耗时。",
+                        "small", color=p.muted), anchor="w", spacing={"pady": (8, 10)})
+        shell, metrics = self.rounded_container(latency, "subtle", 8, 12, 10)
+        shell.pack(fill="x")
+        self.flow(metrics, self.stats_var, None, font="body", color=p.text).pack(fill="x")
 
-    def _toggle_ptt(self, _=None):
-        if self.busy:
-            return
-        self.ptt_var.set(not self.ptt_var.get())
-
-    def _draw_ptt_switch(self, *_):
-        p = self.palette
-        canvas = self.ptt_switch
-        width = self.px(36)
-        height = self.px(20)
-        canvas.delete("all")
-        on = self.ptt_var.get()
-        bg = p.accent if on else p.border_strong
-        canvas.create_oval(1, 1, height - 1, height - 1, fill=bg, outline="")
-        canvas.create_oval(width - height + 1, 1, width - 1, height - 1, fill=bg, outline="")
-        canvas.create_rectangle(height // 2, 1, width - height // 2, height - 1, fill=bg, outline="")
-        knob = height - 4
-        x = width - 2 - knob if on else 2
-        canvas.create_oval(x, 2, x + knob, 2 + knob, fill="#ffffff", outline="")
+        self.label(recordings, "使用同一段录音比较不同模式。原声和处理结果会保存到本机。", "body").pack(anchor="w")
+        sources = tk.Frame(recordings, bg=p.card)
+        pack(sources, fill="x", spacing={"pady": (10, 0)})
+        self.record_test_btn = self.button(sources, "录制 12 秒", self.test_record)
+        self.record_test_btn.pack(side="left")
+        self.import_test_btn = self.button(sources, "导入 WAV", self.import_test)
+        pack(self.import_test_btn, side="left", spacing={"padx": 8})
+        self.reprocess_btn = self.button(sources, "用当前模式重新处理", self.reprocess_test)
+        self.reprocess_btn.pack(side="left")
+        self.rule(recordings, spacing={"pady": (12, 10)})
+        self.flow(recordings, self.test_var, None, font="small").pack(fill="x")
+        playback = tk.Frame(recordings, bg=p.card)
+        pack(playback, fill="x", spacing={"pady": (8, 0)})
+        self.play_raw_btn = self.button(playback, "播放原声", lambda: self.play("original.wav"))
+        self.play_raw_btn.pack(side="left")
+        self.play_clean_btn = self.button(playback, "播放处理后", lambda: self.play("processed.wav"))
+        pack(self.play_clean_btn, side="left", spacing={"padx": 8})
+        self.button(playback, "打开录音文件夹", self.open_tests, "link").pack(side="right")
 
     def select_settings_tab(self, selected):
         self.selected_tab = selected
@@ -1469,19 +1110,24 @@ class DesktopUI:
                 page.pack_forget()
         self.paint_buttons()
 
-    def toggle_settings(self):
-        if self.settings_card.winfo_manager():
-            self.settings_card.grid_remove()
-            self.drawer_open = False
-            self.settings_btn.configure(text="高级设置")
-            self.quick_expand_btn.configure(text="设备与 PTT 设置 ▾")
-        else:
-            self.settings_card.grid()
-            self.drawer_open = True
-            self.settings_btn.configure(text="收起设置")
-            self.quick_expand_btn.configure(text="收起高级设置 ▲")
+    def show_settings_card(self, *, scroll=True):
+        self.drawer_open = True
+        self.settings_card.pack(before=self.footer, fill="x", pady=(self.px(12), 0))
+        self.settings_btn.configure(text="收起设置")
+        self.paint_buttons()
+        if scroll:
+            self.update_idletasks()
+            top = self.settings_card.winfo_rooty() - self.content.winfo_rooty() - self.px(12)
+            self.viewport.yview_moveto(max(0, top) / max(1, self.content.winfo_height()))
 
-    # --------------------------------------------------------------- dialogs
+    def toggle_settings(self):
+        if self.drawer_open:
+            self.drawer_open = False
+            self.settings_card.pack_forget()
+            self.settings_btn.configure(text="设备与设置")
+            self.paint_buttons()
+        else:
+            self.show_settings_card()
 
     def show_sample_menu(self):
         if self.busy:
@@ -1496,50 +1142,19 @@ class DesktopUI:
             menu.grab_release()
 
     def show_diagnostics(self):
-        if self.closed:
-            return
-        self.show_window()
-        if self.diagnostics_window is not None:
-            self.diagnostics_window.deiconify()
-            self.diagnostics_window.lift()
-            return
-        p = self.palette
-        dialog = tk.Toplevel(self)
-        self.diagnostics_window = dialog
-        dialog.title("诊断与性能")
-        dialog.transient(self)
-        dialog.configure(bg=p.card)
-        content = tk.Frame(dialog, bg=p.card)
-        self.place_widget(content, fill="both", expand=True,
-                          spacing={"padx": self.px(15), "pady": self.px(12)})
-        self.label(content, "实时性能", "section").pack(anchor="w")
-        self.place_widget(self.flow(content, self.stats_var, 3), fill="x",
-                          spacing={"pady": (self.px(8), self.px(7))})
-        self.theme_btn = self.button(content, self.theme_caption(), self.toggle_theme, width=105)
-        self.theme_btn.pack(side="left")
-        self.button(content, "导出诊断", self.export_diagnostics, "primary").pack(side="right")
-        dialog.geometry(f"{self.px(395)}x{self.px(125)}")
-        dialog.minsize(self.px(320), self.px(120))
-        dialog.protocol("WM_DELETE_WINDOW", dialog.withdraw)
-        dialog.bind("<Escape>", lambda _: dialog.withdraw())
-
-    # ----------------------------------------------------------------- state
+        if not self.closed:
+            self.show_window()
+            self.select_settings_tab("diagnostics")
+            self.show_settings_card()
+            self.latency_combo.focus_set()
 
     def update_mic_hint(self, *_):
-        name = self.input_var.get().split("  ·  ", 1)[-1]
-        for prefix in ("Microphone (", "麦克风 (", "耳机 ("):
-            if name.startswith(prefix) and name.endswith(")"):
-                name = name[len(prefix):-1]
-                break
-        self.mic_hint.set(name or "等待识别")
-        if getattr(self, "mic_name_label", None):
-            self.mic_name_label.configure(text=f"({name})")
-        if getattr(self, "quick_mic_label", None):
-            self.quick_mic_label.configure(text=f"输入: {self.input_var.get() or '—'}")
+        name = self.input_var.get().partition("  ·  ")[2] or self.input_var.get()
+        self.mic_hint.set(name or "未选择麦克风")
 
     def update_output_hint(self, *_):
-        if getattr(self, "quick_out_label", None):
-            self.quick_out_label.configure(text=f"输出: {self.output_var.get() or '—'}")
+        name = self.output_var.get().partition("  ·  ")[2] or self.output_var.get()
+        self.output_hint.set(name or "未选择输出设备")
 
     def show_levels(self, input_db=None, output_db=None):
         visible = bool(self.winfo_ismapped())

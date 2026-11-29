@@ -57,11 +57,15 @@ class SpeakerVerifier:
 
 class SpeakerFilterStream:
     """Keep output sample order and hold one 160 ms block for onset protection."""
+    gain_floor = GAIN_FLOOR
+    score_low, score_high = SIMILARITY_LOW, SIMILARITY_HIGH
+    previous_weight, next_weight = .75, .95
+
     def __init__(self, enhancer, verifier):
         self.enhancer, self.verifier = enhancer, verifier
         self.pending = np.empty(0, np.float32)
         self.delayed = None
-        self.previous_similarity = -1.0
+        self.previous_score = -1.0
         self.previous_gain = None
         self.closed = False
         self.n_in = self.n_out = 0
@@ -70,19 +74,22 @@ class SpeakerFilterStream:
     def _release(self, next_similarity):
         if self.delayed is None:
             return np.empty(0, np.float32)
-        audio, similarity = self.delayed
+        audio, score = self.delayed
         self.delayed = None
         # Neighboring evidence protects a weak syllable/onset. A non-matching
         # speaker is attenuated gradually; no waveform is hard switched.
-        confidence = max(similarity, .75*self.previous_similarity, .95*next_similarity)
-        fraction = float(np.clip((confidence-SIMILARITY_LOW)/(SIMILARITY_HIGH-SIMILARITY_LOW), 0, 1))
-        level = GAIN_FLOOR + (1-GAIN_FLOOR)*fraction*fraction*(3-2*fraction)
+        confidence = max(score, self.previous_weight*self.previous_score, self.next_weight*next_similarity)
+        fraction = float(np.clip((confidence-self.score_low)/(self.score_high-self.score_low), 0, 1))
+        level = self.gain_floor + (1-self.gain_floor)*fraction*fraction*(3-2*fraction)
         gain = np.full(len(audio), level, np.float32)
         if self.previous_gain is not None:
             ramp = min(len(gain), round(SR*.012))
             gain[:ramp] = np.linspace(self.previous_gain, level, ramp, endpoint=False)
-        self.previous_similarity, self.previous_gain = similarity, level
+        self.previous_score, self.previous_gain = score, level
         return audio*gain
+
+    def _score(self, audio, similarity):
+        return similarity
 
     def _block(self, audio):
         started = time.perf_counter()
@@ -91,8 +98,9 @@ class SpeakerFilterStream:
         if not np.isfinite(similarity) or not -1 <= similarity <= 1:
             raise RuntimeError("声纹相似度异常，已停止处理。")
         self.similarities.append(float(similarity))
-        result = self._release(similarity)
-        self.delayed = (audio.copy(), similarity)
+        score = self._score(audio, similarity)
+        result = self._release(score)
+        self.delayed = (audio.copy(), score)
         return result
 
     def _accept(self, output):
@@ -104,10 +112,14 @@ class SpeakerFilterStream:
             self.pending = self.pending[BLOCK:]
         return np.concatenate(ready) if ready else np.empty(0, np.float32)
 
+    def _capture(self, audio):
+        """Optional input side chain, in the same sample order as the enhancer."""
+
     def push(self, audio):
         if self.closed:
             raise RuntimeError("该声纹复核流已结束。")
         audio = _audio(audio)
+        self._capture(audio)
         self.n_in += len(audio)
         result = self._accept(self.enhancer.push(audio))
         self.n_out += len(result)
@@ -135,12 +147,15 @@ class SpeakerFilterModel:
     """Model-compatible optional focus mode; ordinary extraction stays available."""
     requires_voice = True
     processing_block_ms = 160
+    stream_type = SpeakerFilterStream
+    backend_suffix = "+speaker-consistency"
+    similarity_range = (SIMILARITY_LOW, SIMILARITY_HIGH)
 
     def __init__(self, base, verifier_factory=None):
         self.base = base
         self.verifier_factory = verifier_factory
         self.precision = base.precision
-        self.backend = base.backend + "+speaker-consistency"
+        self.backend = base.backend + self.backend_suffix
 
     def load(self):
         self.base.load()
@@ -152,7 +167,7 @@ class SpeakerFilterModel:
     def stream(self, voice):
         self.load()
         verifier = (self.verifier_factory or SpeakerVerifier)(voice)
-        return SpeakerFilterStream(self.base.stream(voice), verifier)
+        return self.stream_type(self.base.stream(voice), verifier)
 
     def process(self, audio, voice, cancel=None, progress=None, chunk_ms=40):
         audio = _audio(audio)
@@ -192,6 +207,62 @@ class SpeakerFilterModel:
             "verification_window_ms": 800, "verification_step_ms": 160,
             "verification_lookahead_ms": 160,
             "speaker_similarity_mean": float(np.mean(stream.similarities)),
-            "speaker_similarity_range": [SIMILARITY_LOW, SIMILARITY_HIGH],
-            "speaker_gain_floor": GAIN_FLOOR,
+            "speaker_similarity_range": list(self.similarity_range),
+            "speaker_gain_floor": stream.gain_floor,
         }
+
+
+class FocusGateStream(SpeakerFilterStream):
+    """Reject unverified passthrough speech; protect speech during separation.
+
+    Raw audio is a side chain for an aligned similarity measurement only.
+    The output is always the extracted signal times a gain in [0.125, 1].
+    """
+    gain_floor = .125
+    score_low, score_high = 0., 1.
+    previous_weight, next_weight = .85, .98
+    identity_range = (.28, .46)
+
+    def __init__(self, enhancer, verifier):
+        super().__init__(enhancer, verifier)
+        self.captured = np.empty(0, np.float32)
+        self.match_hold = 0
+
+    def _capture(self, audio):
+        self.captured = np.concatenate((self.captured, audio))
+
+    def _score(self, audio, similarity):
+        if len(self.captured) < len(audio):
+            raise RuntimeError("专注隔离的麦克风与提取输出未对齐。")
+        raw = self.captured[:len(audio)]
+        self.captured = self.captured[len(audio):]
+
+        # A match in the last 800ms relaxes the threshold for a phrase ending.
+        # Separation alone must never extend that speaker identity evidence.
+        if similarity >= self.identity_range[1]:
+            self.match_hold = WINDOW // BLOCK
+        low, high = self.identity_range
+        if self.match_hold:
+            low, high = SIMILARITY_LOW, SIMILARITY_HIGH
+            self.match_hold -= 1
+        identity = float(np.clip((similarity - low) / (high - low), 0., 1.))
+
+        # The extractor often copies a lone interfering voice with nearly
+        # constant gain. During overlap, a substantially different *waveform*
+        # indicates separation, even when the short embedding is inconclusive.
+        # Silence carries no such evidence. Correlation alone cannot identify
+        # the kept voice, so use this only as protection against over-attenuation.
+        raw_energy = float(np.dot(raw, raw))
+        output_energy = float(np.dot(audio, audio))
+        if min(raw_energy, output_energy) < len(audio) * 1e-7:
+            return identity
+        correlation = float(np.dot(raw, audio)) / np.sqrt(raw_energy * output_energy)
+        separation = float(np.clip((.99 - abs(correlation)) / .12, 0., 1.))
+        return max(identity, .95 * separation)
+
+
+class FocusGateModel(SpeakerFilterModel):
+    """Opt-in stronger rejection of a lone competing talker."""
+    stream_type = FocusGateStream
+    backend_suffix = "+focus-gate"
+    similarity_range = FocusGateStream.identity_range

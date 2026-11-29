@@ -25,7 +25,6 @@ dest = dist_root / APP_NAME
 MODEL_FILES = {
     "voxlock": ["onnx/v2/enroll.onnx", "onnx/v2/chunk_int8.onnx", "onnx/v2/chunk.onnx",
                 "manifest.json", "README.md"],
-    "gtcrn": ["gtcrn_simple.onnx", "manifest.json", "LICENSE-MIT.txt", "UPSTREAM_CHECKSUM.txt"],
     "pvad": ["enroll.onnx", "detector.onnx", "manifest.json", "LICENSE-APACHE-2.0.txt",
              "THIRD_PARTY_NOTICES.md", "WEIGHTS_LICENSE.md"],
 }
@@ -39,6 +38,9 @@ for component, filenames in MODEL_FILES.items():
         shutil.copy2(source, target)
 for name in ["README.md", "THIRD_PARTY_NOTICES.md"]:
     shutil.copy2(root / name, dest / name)
+evaluation = Path("docs") / "audio-evaluation-0.7.0.md"
+(dest / evaluation.parent).mkdir(exist_ok=True)
+shutil.copy2(root / evaluation, dest / evaluation)
 licenses = dest / "licenses"
 licenses.mkdir(exist_ok=True)
 inventory = []

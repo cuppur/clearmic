@@ -41,11 +41,12 @@ Speech enhancement components:
   ERes2NetV2 model originates from ModelScope/3D-Speaker. Models were exported
   from official weights; exact downloaded sources and hashes are in
   models/pvad/manifest.json, with WEIGHTS_LICENSE.md and THIRD_PARTY_NOTICES.md.
-- GTCRN, Xiaobin Rong and contributors: https://github.com/Xiaobin-Rong/gtcrn
-  (MIT). Runtime-compatible export from sherpa-onnx official speech enhancement
-  model release; exact checksum and license are in models/gtcrn.
-- sherpa-onnx: https://github.com/k2-fsa/sherpa-onnx (Apache-2.0).
 - kaldi-native-fbank: https://github.com/csukuangfj/kaldi-native-fbank (Apache-2.0).
+
+The 0.7.0 environment-noise evaluation used GTCRN (MIT) and DPDFNet2
+(Apache-2.0) with sherpa-onnx (Apache-2.0). Their model weights and runtime
+are used by the evaluation tools. [GTCRN](https://github.com/Xiaobin-Rong/gtcrn)
+· [DPDFNet](https://github.com/ceva-ip/DPDFNet) · [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)
 
 English and AISHELL-3 Mandarin evaluation assets are not included in the
 portable application. Mandarin source licensing and fixed revisions are in

@@ -16,7 +16,7 @@ import numpy as np
 import sounddevice as sd
 import soundfile as sf
 import soxr
-from .realtime import AudioBuffer, ClockController, LiveSettings, PermissionTimeline
+from .realtime import AudioBuffer, ClockController, HeadphoneComparison, LiveSettings, PermissionTimeline
 
 SR = 16000
 ROOT = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent.parent
@@ -249,6 +249,11 @@ class LiveAudio:
             self.fail("处理跟不上录音速度，已停止并静音。")
 
     def _output(self, data, frames, timing, status):
+        self._render(data, frames, timing, status)
+        # Meter the rendered mono signal, after muting, buffering and underruns.
+        self.peak_out = dbfs(data[:, 0])
+
+    def _render(self, data, frames, timing, status):
         self.output_callbacks += 1
         data.fill(0)
         self.last_output_callback = time.monotonic()
@@ -389,6 +394,7 @@ class LiveAudio:
             chunk_samples = SR * self.settings.chunk_ms // 1000
             pending = np.zeros(0, np.float32)
             permissions = PermissionTimeline()
+            comparison = HeadphoneComparison(SR) if self.monitor_only else None
             if self.cancel.is_set():
                 return
             self.last_output_callback = time.monotonic()
@@ -409,7 +415,7 @@ class LiveAudio:
                         allowed = captured[2] if len(captured) > 2 else True
                         requested_original = self.monitor_only and self.monitor_original.is_set()
                         mode_changed = requested_original != original
-                        if recovered or mode_changed:
+                        if recovered:
                             # Clear model and resampler history as well as render
                             # buffering. Resume only with newly processed audio.
                             stream = self.model.stream(self.voice)
@@ -419,6 +425,7 @@ class LiveAudio:
                             clock = ClockController()
                             pending = np.zeros(0, np.float32)
                             permissions = PermissionTimeline()
+                            comparison = HeadphoneComparison(SR) if self.monitor_only else None
                             self.buffer.clear()
                             self.starved_frames = 0
                             self.ready = False
@@ -450,13 +457,15 @@ class LiveAudio:
                         pending = np.concatenate([pending, x])
                         while len(pending) >= chunk_samples and not self.cancel.is_set():
                             t = time.perf_counter()
-                            y = pending[:chunk_samples].copy() if original else stream.push(pending[:chunk_samples])
+                            chunk = pending[:chunk_samples]
+                            y = stream.push(chunk)
                             pending = pending[chunk_samples:]
                             self.times.append((time.perf_counter() - t) * 1000)
                             if not np.isfinite(y).all():
                                 raise RuntimeError("模型输出异常，已停止并静音。")
+                            if comparison is not None:
+                                y = comparison.mix(chunk, y, original)
                             y = permissions.apply(y)
-                            self.peak_out = dbfs(y)
                             if self.ready:
                                 self.ratio_adjustment = clock.update(time.monotonic(), self.buffer.size / self.output_rate)
                                 up.set_io_ratio(SR * (1 + self.ratio_adjustment), self.output_rate,

@@ -6,6 +6,7 @@ dist/
 models/
 artifacts/
 *.spec
+!ClearMic.spec
 vendor/
 *.lnk
 *.log
