@@ -2,6 +2,13 @@
 import re
 
 
+def base_cable(name, kind):
+    endpoint = "input" if kind == "render" else "output"
+    name = re.sub(r"^\d+-\s*", "", name.casefold().strip())
+    return (name == f"cable {endpoint}" or
+            (name.startswith(f"cable {endpoint} (") and "vb-audio" in name))
+
+
 def virtual(name):
     n = name.casefold()
     return any(s in n for s in ("cable", "vb-audio", "steam streaming", "virtual", "voicemeeter", "立体声混音", "stereo mix", "loopback", "内部 aux"))

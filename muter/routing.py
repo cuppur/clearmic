@@ -17,6 +17,16 @@ from .audio import DATA, ROOT
 STATE = DATA / "routing.json"
 
 
+def cable_driver_registered():
+    import winreg
+    try:
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Services\VBAudioVACMME",
+                            access=winreg.KEY_QUERY_VALUE):
+            return True
+    except FileNotFoundError:
+        return False
+
+
 class WindowsAudio:
     def repair_virtual_defaults(self):
         """Repair only cable/loopback defaults; preserve all valid physical choices."""
@@ -56,12 +66,21 @@ class WindowsAudio:
         AudioUtilities.SetDefaultDevice(device_id, [ERole(int(role))])
 
     def cable_capture(self):
+        return self.cable_endpoint("capture")
+
+    def cable_render(self):
+        return self.cable_endpoint("render")
+
+    @staticmethod
+    def cable_endpoint(kind):
         from pycaw.pycaw import AudioUtilities
+        from .device_policy import base_cable
+        prefix = "{0.0.1." if kind == "capture" else "{0.0.0."
         for d in AudioUtilities.GetAllDevices():
-            if d.id.startswith("{0.0.1.") and "cable output" in (d.FriendlyName or "").lower():
-                if d.state.value == 1:
-                    return d.id
-        raise RuntimeError("没有可用的虚拟麦克风。程序会自动修复组件；如安装器提示重启，请重启后再开启。")
+            if d.id.startswith(prefix) and d.state.value == 1 and base_cable(d.FriendlyName or "", kind):
+                return d.id
+        name = "CABLE Output（录制）" if kind == "capture" else "CABLE Input（播放）"
+        raise RuntimeError(f"Windows 未提供可用的 {name}。请确认设备已启用，刚装完驱动时请重启。")
 
 
 def atomic_json(path, data):
@@ -179,7 +198,16 @@ def system_snapshot(path, restore=False):
         for row in values:
             AudioUtilities.SetDefaultDevice(row["id"], [ERole(row["role"])])
     else:
+        from _ctypes import COMError
         enum = AudioUtilities.GetDeviceEnumerator()
-        values = [{"flow": f, "role": r, "id": enum.GetDefaultAudioEndpoint(f,r).GetId()}
-                  for f in (0,1) for r in range(3)]
+        values = []
+        for flow in (0, 1):
+            for role in range(3):
+                try:
+                    endpoint = enum.GetDefaultAudioEndpoint(flow, role).GetId()
+                except COMError as exc:
+                    if exc.hresult & 0xFFFFFFFF != 0x80070490:  # No endpoint assigned for this role.
+                        raise
+                else:
+                    values.append({"flow": flow, "role": role, "id": endpoint})
         atomic_json(Path(path), values)

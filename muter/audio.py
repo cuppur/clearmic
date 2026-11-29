@@ -4,7 +4,7 @@ import json
 import logging
 import os
 import ctypes
-from contextlib import closing, contextmanager
+from contextlib import ExitStack, closing, contextmanager
 from pathlib import Path
 import queue
 import sys
@@ -84,9 +84,10 @@ def devices(refresh=False):
         stereo = next((i for i, d in outputs if stem in d["name"].lower() and "stereo" in d["name"].lower()), None)
         if stereo is not None:
             defaults = (defaults[0], stereo)
-    from .device_policy import choose, family, names
-    physical_in = choose(inputs, defaults[0], capture=True) if inputs else -1
-    physical_out = choose(outputs, defaults[1], input_family=family(names(inputs, physical_in))) if outputs else -1
+    from .device_policy import choose, family, names, virtual
+    physical_in = choose(inputs, defaults[0], capture=True) if any(not virtual(d["name"]) for _, d in inputs) else -1
+    physical_out = (choose(outputs, defaults[1], input_family=family(names(inputs, physical_in)))
+                    if any(not virtual(d["name"]) for _, d in outputs) else -1)
     return inputs, outputs, (physical_in, physical_out)
 
 
@@ -97,6 +98,50 @@ def stream_config(index, kind):
     if channels < 1:
         raise ValueError("所选音频设备不可用。请刷新设备列表。")
     return rate, channels
+
+
+class CableOutputUnavailable(RuntimeError):
+    pass
+
+
+@contextmanager
+def open_cable_output(callback, cancel=None):
+    """Open only the bundled base cable, trying shared Windows backends."""
+    from .device_policy import base_cable
+
+    host_names = [api["name"] for api in sd.query_hostapis()]
+    priority = ("Windows WASAPI", "Windows DirectSound", "MME")
+    candidates = []
+    for index, device in enumerate(sd.query_devices()):
+        host = host_names[device["hostapi"]]
+        if host in priority and device["max_output_channels"] and base_cable(device["name"], "render"):
+            candidates.append((priority.index(host), index, host, device))
+    for _, index, host, device in sorted(candidates):
+        native_rate = round(device["default_samplerate"])
+        stereo = min(2, device["max_output_channels"])
+        rates = dict.fromkeys((native_rate, 48000, 44100))
+        for rate in rates:
+            if rate <= 0:
+                continue
+            for channels in dict.fromkeys((stereo, 1)):
+                if cancel is not None and cancel.is_set():
+                    yield None
+                    return
+                with ExitStack() as opened:
+                    try:
+                        output = opened.enter_context(sd.OutputStream(
+                            device=index, samplerate=rate, channels=channels,
+                            dtype="float32", blocksize=0, latency="high", callback=callback))
+                    except sd.PortAudioError as exc:
+                        logging.info("cable_output_open_failed host=%s index=%s rate=%s channels=%s error=%s",
+                                     host, index, rate, channels, exc)
+                        continue
+                    logging.info("cable_output_opened host=%s index=%s rate=%s channels=%s latency=%s",
+                                 host, index, rate, channels, output.latency)
+                    yield output, rate
+                    return
+    raise CableOutputUnavailable("无法打开 VB-CABLE 虚拟输出。请确认 Windows 声音设置中的 CABLE Input 已启用。"
+                                 "刚安装驱动时，请重启 Windows 后再试。")
 
 
 class Model:
@@ -184,7 +229,7 @@ def record(index, seconds, cancel, tick=None, native=False):
 class LiveAudio:
     """Conference output fails closed; original A/B audio is headphone-only."""
     def __init__(self, model, voice, input_device, output_device, events, settings=None, transmit_allowed=None,
-                 monitor_only=False):
+                 monitor_only=False, conference_output=False):
         self.settings = settings or LiveSettings()
         self.model, self.voice = model, voice
         self.input_device, self.output_device = input_device, output_device
@@ -193,6 +238,7 @@ class LiveAudio:
         self.cancel = threading.Event()
         self.muted = threading.Event()
         self.error = None
+        self.cable_open_failed = False
         self.input_queue = queue.Queue(maxsize=48)
         self.thread = None
         self.peak_in = self.peak_out = -120.0
@@ -203,9 +249,16 @@ class LiveAudio:
         self.last_output_callback = None
         self.capture_recovering = threading.Event()
         self.monitor_only = monitor_only
+        self.conference_output = conference_output
         self.monitor_original = threading.Event()
         self.input_callbacks = self.output_callbacks = 0
         self.last_input_callback = None
+
+    def _warming_output(self, data, frames, timing, status):
+        if not self.output_configured:
+            data.fill(0)
+            return
+        self._output(data, frames, timing, status)
 
     def set_monitor_original(self, enabled):
         if not self.monitor_only:
@@ -356,6 +409,18 @@ class LiveAudio:
             if self.cancel.wait(.2):
                 return
 
+    @contextmanager
+    def _open_output(self):
+        if self.conference_output:
+            with open_cable_output(self._warming_output, self.cancel) as opened:
+                yield opened
+            return
+        rate, channels = stream_config(self.output_device, "output")
+        with sd.OutputStream(device=self.output_device, samplerate=rate, channels=channels,
+                             dtype="float32", blocksize=round(rate * .01),
+                             callback=self._warming_output, latency="low") as output:
+            yield output, rate
+
     @windows_audio_thread()
     def _run(self):
         try:
@@ -367,42 +432,38 @@ class LiveAudio:
             if self.cancel.is_set():
                 return
             in_rate, in_channels = stream_config(self.input_device, "input")
-            self.output_rate, out_channels = stream_config(self.output_device, "output")
-            logging.info("audio_start input=%s output=%s input_rate=%s output_rate=%s channels=%s/%s "
-                         "model=%s backend=%s precision=%s settings=%s monitor_only=%s",
-                         dict(sd.query_devices(self.input_device)), dict(sd.query_devices(self.output_device)),
-                         in_rate, self.output_rate, in_channels, out_channels,
-                         type(self.model).__name__, getattr(self.model, "backend", "custom"),
-                         getattr(self.model, "precision", "default"),
-                         self.settings, self.monitor_only)
             if self.monitor_only:
                 from .device_policy import headphone
                 if not headphone(sd.query_devices(self.output_device)["name"]):
                     raise RuntimeError("实时试听只允许输出到实体耳机。")
-            down = soxr.ResampleStream(in_rate, SR, 1, dtype="float32", quality="LQ") if in_rate != SR else None
-            # Variable-rate output resampling gradually tracks independent device clocks.
-            up = soxr.ResampleStream(SR * 1.002, self.output_rate, 1, dtype="float32", quality="LQ", vr=True)
-            up.set_io_ratio(SR, self.output_rate)
-            clock = ClockController()
-            block_ms = getattr(self.model, "processing_block_ms", self.settings.chunk_ms)
-            if not isinstance(block_ms, (int, float)):
-                block_ms = self.settings.chunk_ms
-            effective_buffer_ms = max(self.settings.buffer_ms, block_ms)
-            self.buffer = AudioBuffer(round(self.output_rate * max(.3, (effective_buffer_ms + block_ms + 160) / 1000)))
-            self.prefill = round(self.output_rate * effective_buffer_ms / 1000)
-            self.ready = False
-            chunk_samples = SR * self.settings.chunk_ms // 1000
-            pending = np.zeros(0, np.float32)
-            permissions = PermissionTimeline()
-            comparison = HeadphoneComparison(SR) if self.monitor_only else None
-            if self.cancel.is_set():
-                return
-            self.last_output_callback = time.monotonic()
-            with sd.OutputStream(device=self.output_device, samplerate=self.output_rate,
-                                 channels=out_channels, dtype="float32", blocksize=round(self.output_rate * .01),
-                                 callback=self._output, latency="low") as output:
+            logging.info("audio_start input=%s output_index=%s input_rate=%s backend=%s monitor_only=%s",
+                         dict(sd.query_devices(self.input_device)), self.output_device, in_rate,
+                         getattr(self.model, "backend", "custom"), self.monitor_only)
+            self.output_configured = False
+            with self._open_output() as opened:
+                if opened is None or self.cancel.is_set():
+                    return
+                output, self.output_rate = opened
+                down = soxr.ResampleStream(in_rate, SR, 1, dtype="float32", quality="LQ") if in_rate != SR else None
+                # Variable-rate output resampling gradually tracks independent device clocks.
+                up = soxr.ResampleStream(SR * 1.002, self.output_rate, 1, dtype="float32", quality="LQ", vr=True)
+                up.set_io_ratio(SR, self.output_rate)
+                clock = ClockController()
+                block_ms = getattr(self.model, "processing_block_ms", self.settings.chunk_ms)
+                if not isinstance(block_ms, (int, float)):
+                    block_ms = self.settings.chunk_ms
+                effective_buffer_ms = max(self.settings.buffer_ms, block_ms)
+                self.buffer = AudioBuffer(round(self.output_rate * max(.3, (effective_buffer_ms + block_ms + 160) / 1000)))
+                self.prefill = round(self.output_rate * effective_buffer_ms / 1000)
+                self.ready = False
+                chunk_samples = SR * self.settings.chunk_ms // 1000
+                pending = np.zeros(0, np.float32)
+                permissions = PermissionTimeline()
+                comparison = HeadphoneComparison(SR) if self.monitor_only else None
                 if self.cancel.is_set():
                     return
+                self.last_output_callback = time.monotonic()
+                self.output_configured = True
                 with closing(self._capture(in_rate, in_channels)) as capture:
                     started = False
                     original = False
@@ -490,6 +551,7 @@ class LiveAudio:
                                          self.ratio_adjustment * 1e6)
                             last_log = time.monotonic()
         except Exception as exc:
+            self.cable_open_failed = isinstance(exc, CableOutputUnavailable)
             logging.exception("audio_failed input_device=%s output_device=%s", self.input_device, self.output_device)
             self.fail(str(exc))
         finally:

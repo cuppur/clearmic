@@ -33,13 +33,41 @@ def self_check(report):
     write_json(report, result)
     return 0 if result["ok"] else 1
 
+
+def check_cable(report):
+    import logging
+    from muter.audio import open_cable_output, windows_audio_thread
+    from muter.routing import WindowsAudio
+
+    with windows_audio_thread():
+        logging.basicConfig(filename=report, filemode="w", level=logging.INFO, encoding="utf-8")
+        api = WindowsAudio()
+        try:
+            api.cable_capture()
+            api.cable_render()
+        except Exception:
+            logging.exception("VB-CABLE endpoints unavailable")
+            return 2
+        try:
+            with open_cable_output(lambda data, *_: data.fill(0)):
+                pass
+        except Exception:
+            logging.exception("VB-CABLE playback open failed")
+            return 3
+        logging.info("Both endpoints are active and the virtual output stream opened.")
+        return 0
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--self-check", metavar="REPORT_JSON")
     parser.add_argument("--route-watch", nargs=2, metavar=("PID", "STATE"))
     parser.add_argument("--snapshot-audio")
     parser.add_argument("--restore-audio")
+    parser.add_argument("--check-cable", metavar="REPORT_LOG")
     args = parser.parse_args()
+    if args.check_cable:
+        sys.exit(check_cable(args.check_cable))
     if args.snapshot_audio or args.restore_audio:
         from muter.routing import system_snapshot
         system_snapshot(args.snapshot_audio or args.restore_audio, bool(args.restore_audio))

@@ -158,7 +158,12 @@ class App(DesktopUI, tk.Tk):
             self.outputs = {f"{i}  ·  {d['name']}": i for i, d in outs}
             self.input_combo["values"] = list(self.inputs)
             self.output_combo["values"] = list(self.outputs)
-            self.input_var.set(previous_in if previous_in in self.inputs else next((k for k, v in self.inputs.items() if v == defaults[0]), next(iter(self.inputs), "")))
+            previous_name = previous_in.partition("  ·  ")[2]
+            same_mic = [label for label in self.inputs if label.partition("  ·  ")[2] == previous_name]
+            selected_in = previous_in if previous_in in self.inputs else ""
+            if not selected_in and len(same_mic) == 1:
+                selected_in = same_mic[0]
+            self.input_var.set(selected_in or next((k for k, v in self.inputs.items() if v == defaults[0]), next(iter(self.inputs), "")))
             preferred = next((k for k in self.outputs if "cable input" in k.lower()), None)
             selected_out = previous_out if previous_out in self.outputs else preferred or next((k for k, v in self.outputs.items() if v == defaults[1]), next(iter(self.outputs), ""))
             if not previous_out and "hands-free" in selected_out.lower():
@@ -167,6 +172,12 @@ class App(DesktopUI, tk.Tk):
             self.output_var.set(selected_out)
             self.update_route()
         except Exception as exc:
+            self.inputs.clear()
+            self.outputs.clear()
+            self.input_combo["values"] = ()
+            self.output_combo["values"] = ()
+            self.input_var.set("")
+            self.output_var.set("")
             self.status_var.set(f"读取设备失败：{exc}")
         self.sync_controls()
 
@@ -327,8 +338,9 @@ class App(DesktopUI, tk.Tk):
         self.worker = threading.Thread(target=run, daemon=True, name=f"muter-{name}")
         self.worker.start()
 
-    def selected_input(self):
-        self.refresh_devices()
+    def selected_input(self, refresh=True):
+        if refresh:
+            self.refresh_devices()
         if self.input_var.get() not in self.inputs:
             raise ValueError("请先选择一个麦克风。")
         return self.inputs[self.input_var.get()]
@@ -506,10 +518,10 @@ class App(DesktopUI, tk.Tk):
             self.live.set_monitor_original(original)
             self.status_var.set("正在切换到原声试听…" if original else "正在切换到降噪后试听…")
 
-    def start_live(self, monitor=False):
+    def start_live(self, monitor=False, retry_cable=True):
         try:
-            index = self.selected_input()
-            out = self.outputs[self.output_var.get()]
+            index = self.selected_input(refresh=False)
+            out = None if self.conference_route else self.outputs[self.output_var.get()]
             ptt = self.ptt_var.get() and not monitor
             def transmit_allowed():
                 if self.paused:
@@ -521,7 +533,9 @@ class App(DesktopUI, tk.Tk):
                 return bool(keys(0xA3) & 0x8000) or (self.hold_pressed and bool(keys(0x01) & 0x8000))
             self.live = LiveAudio(self.model, self.voice.copy() if self.voice is not None else None, index, out,
                                   self.events, self.selected_settings(), transmit_allowed=transmit_allowed,
-                                  monitor_only=monitor)
+                                  monitor_only=monitor, conference_output=self.conference_route)
+            self.retry_cable = retry_cable
+            self.cancel = threading.Event()
             self.monitoring = monitor
             self.test_mode_var.set(monitor)
             self.paused = self.hold_pressed = False
@@ -539,13 +553,17 @@ class App(DesktopUI, tk.Tk):
             self.sync_controls()
             messagebox.showerror("无法开始", str(exc))
 
-    def quick_start(self, attempt=0):
-        if self.busy:
+    def quick_start(self, retry_cable=True):
+        if self.closed or self.busy or not self.model_ready or self.voice is None:
             return
         try:
             self.route.api.cable_capture()
-        except RuntimeError:
-            from .routing import install_driver
+            self.route.api.cable_render()
+        except RuntimeError as exc:
+            from .routing import cable_driver_registered, install_driver
+            if cable_driver_registered():
+                self.status_var.set(str(exc))
+                return
             try:
                 install_driver()
                 self.status_var.set("正在安装虚拟音频组件，Windows可能要求管理员授权或重启…")
@@ -554,21 +572,15 @@ class App(DesktopUI, tk.Tk):
                 messagebox.showerror("组件未就绪", str(exc))
             return
         self.refresh_devices()
-        physical = self.input_var.get()
-        if any(s in physical.lower() for s in ("cable", "steam", "virtual")):
-            physical = next((k for k in self.inputs if not any(s in k.lower() for s in ("cable", "steam", "virtual", "stereo mix", "混音"))), "")
-        output = next((k for k in self.outputs if "cable input" in k.lower()), None)
-        if not physical or not output:
-            if attempt >= 3:
-                self.status_var.set("设备尚未激活，已保留原有音频配置。程序会在下次开启时重新检测。")
-                return
-            self.status_var.set("正在自动重新扫描音频设备…")
-            self.after(500, lambda: self.quick_start(attempt + 1))
+        if self.input_var.get() not in self.inputs:
+            self.status_var.set("未找到可用的实体麦克风，请连接麦克风后刷新设备。")
             return
-        self.input_var.set(physical)
-        self.output_var.set(output)
+        from .device_policy import base_cable
+        output = next((label for label in self.outputs if base_cable(label.partition("  ·  ")[2], "render")), None)
+        if output:
+            self.output_var.set(output)
         self.conference_route = True
-        self.start_live()
+        self.start_live(retry_cable=retry_cable)
         if not self.live:
             self.conference_route = False
             self.sync_controls()
@@ -578,6 +590,7 @@ class App(DesktopUI, tk.Tk):
             return
         try:
             self.route.api.cable_capture()
+            self.route.api.cable_render()
         except RuntimeError:
             if remaining:
                 self.after(2000, lambda: self.wait_driver(remaining - 1, resume))
@@ -588,8 +601,6 @@ class App(DesktopUI, tk.Tk):
         if not self.busy:
             from .routing import finish_driver_install
             finish_driver_install()
-            sd._terminate()
-            sd._initialize()
             if resume:
                 self.quick_start()
             else:
@@ -625,11 +636,15 @@ class App(DesktopUI, tk.Tk):
         self.stop_btn.configure(state="disabled")
 
     def cable_help(self):
-        from .routing import install_driver
+        from .routing import cable_driver_registered, install_driver
         try:
             self.route.api.cable_capture()
+            self.route.api.cable_render()
             messagebox.showinfo("组件已就绪", "虚拟麦克风已就绪。点击一键开启后自动配置；停止时恢复原来的录音设备。\n\nVB-CABLE由VB-Audio提供，是Donationware，欢迎支持：https://vb-audio.com/Cable/\n飞书应使用系统默认麦克风；应用内固定了其他设备时，Windows默认路由可能不会生效。")
-        except RuntimeError:
+        except RuntimeError as exc:
+            if cable_driver_registered():
+                messagebox.showinfo("虚拟设备未就绪", str(exc))
+                return
             try:
                 install_driver()
                 self.status_var.set("正在自动修复组件，必要时Windows会要求管理员授权或重启。")
@@ -736,7 +751,9 @@ class App(DesktopUI, tk.Tk):
                     self.stats_var.set(f"推理 P95：{value['p95']:.1f} / {value['chunk_ms']} ms    输出缓冲：{value['buffer_ms']:.0f} ms    "
                         f"欠载：{value['underruns']}    时钟校正：{value['clock_ppm']:+.0f} ppm（非端到端延迟）")
                 elif kind == "live_stopped":
-                    if self.conference_route and not value:
+                    retry_output = (self.conference_route and self.live and self.live.cable_open_failed
+                                    and self.retry_cable and not self.cancel.is_set())
+                    if self.conference_route:
                         try:
                             self.route.restore()
                             self.conference_route = False
@@ -758,6 +775,9 @@ class App(DesktopUI, tk.Tk):
                     if value:
                         logging.error("Live stopped: %s", value)
                     self.sync_controls()
+                    if retry_output and not self.conference_route:
+                        self.status_var.set("正在刷新虚拟音频设备并重试…")
+                        self.after(300, lambda: self.quick_start(retry_cable=False))
         except queue.Empty:
             pass
         if not self.closed:

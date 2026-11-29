@@ -8,6 +8,8 @@ ClearMic 是 Windows x64 会议麦克风工具。它用本人声音样本从麦�
 
 从 [GitHub Releases](https://github.com/cuppur/clearmic/releases/latest) 下载并运行最新的 Windows 安装程序。ClearMic 的安装程序名为 `ClearMic-Setup-*-x64.exe`，早期版本以 Muter 发布。安装包包含运行环境、模型和 VB-Audio 提供的原版基础 VB-CABLE。Windows 可能在安装驱动时要求管理员授权或重启。
 
+在 Windows 10/11 x64 上，下载安装包后可离线安装，无需额外下载模型、运行库或虚拟声卡。初次安装内置虚拟声卡后需重启 Windows。安装程序会检查播放端 CABLE Input 和录制端 CABLE Output，并尝试打开虚拟输出。受公司策略管理的电脑需要允许安装和使用该驱动。
+
 1. 首次使用时，录入或导入一段只有你讲话的录音，在「声音处理」中选择模式。日常会议可用默认的「人声隔离」。
 2. 戴上耳机，点「开启实时试听」，用「原声」和「处理后」比较。切换时处理器持续运行，实时试听不保存音频。
 3. 点「开启会议降噪」，在会议软件里选择「系统默认」麦克风。停止会议降噪后，ClearMic 恢复原先的录音设备。
