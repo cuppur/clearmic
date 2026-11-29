@@ -45,3 +45,11 @@ ISCC.exe installer/ClearMic.iss
 `tools/build_windows.py` 生成应用目录，Inno Setup 生成单文件安装 EXE。运行源码可使用 `.venv/Scripts/python.exe run_muter.py`。验证用的公开语音素材与生成报告归放在本机 `artifacts` 目录。
 
 VB-CABLE 是 VB-Audio 的 Donationware，欢迎支持其开发。第三方组件按各自许可提供，详情见 [第三方声明](THIRD_PARTY_NOTICES.md) 和 [VB-Audio 许可](https://vb-audio.com/Services/licensing.htm)。
+
+## 工作区目录
+
+- `muter/` 存放桌面应用、音频处理和界面资源。
+- `tests/` 存放自动化测试，`tools/` 存放构建和评估脚本。
+- `installer/` 存放 Windows 安装配置，`docs/` 存放界面设计说明和历史评估。
+- `models/`、`vendor/` 和 `.venv/` 存放本地模型、驱动与运行环境。
+- `build/`、`dist/` 和 `artifacts/` 存放构建中间文件、发行产物与评估资料。
