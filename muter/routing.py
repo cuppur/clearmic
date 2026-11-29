@@ -113,9 +113,10 @@ class RouteSession:
         try:
             for role in before:
                 self.api.set_capture(target, role)
-            if any(v != target for v in self.api.defaults().values()):
+            verified = self.api.defaults()
+            logging.info("route_verification target=%s current=%s", target, verified)
+            if any(verified.get(str(role)) != target for role in range(3)):
                 raise RuntimeError("Windows未接受麦克风路由设置。")
-            logging.info("route_verified current=%s", self.api.defaults())
             if watcher:
                 args = [sys.executable]
                 if not getattr(sys, "frozen", False):

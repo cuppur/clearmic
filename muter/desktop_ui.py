@@ -547,6 +547,7 @@ class DesktopUI:
                         font=self.fonts["action"], indicatorcolor=p.subtle, focuscolor=p.accent)
         style.map("ClearMic.TCheckbutton", background=[("active", p.card)],
                   foreground=[("disabled", p.muted)], indicatorcolor=[("selected", p.accent)])
+        self.style_startup_switches(style)
 
         dropdown = {"background": p.card, "foreground": p.text, "selectBackground": p.hover,
                     "selectForeground": p.text, "font": self.fonts["body"]}
@@ -596,6 +597,54 @@ class DesktopUI:
                   background=[("disabled", surface), ("active", surface), ("pressed", surface)])
         self.combo_skins[key] = name, faces, chevron
         return name
+
+    def style_startup_switches(self, style):
+        p = self.palette
+        width, height, margin = (self.px(value) for value in (46, 24, 4))
+        key = ("startup-switch", self.theme, width, height, margin)
+        if key not in self.combo_skins:
+            self.style_serial += 1
+            indicator = f"ClearMic{self.style_serial}.indicator"
+            name = f"ClearMic{self.style_serial}.TCheckbutton"
+            faces = []
+            for on, fill, edge, knob in (
+                (False, p.subtle, p.border_strong, p.dim),
+                (True, p.accent, p.accent, p.on_accent),
+                (False, p.subtle, p.border, p.border_strong),
+            ):
+                face = tk.PhotoImage(master=self, width=width, height=height)
+                paint_rounded_image(face, height // 2, fill, edge, max(1, self.px(1)))
+                radius = (height - 2 * margin) // 2
+                center_x = width - margin - radius if on else margin + radius
+                center_y = height // 2
+                for dy in range(-radius, radius + 1):
+                    span = isqrt(radius * radius - dy * dy)
+                    face.put(knob, to=(center_x - span, center_y + dy, center_x + span + 1, center_y + dy + 1))
+                faces.append(face)
+            off, on, disabled = faces
+            style.element_create(indicator, "image", off, ("disabled", disabled), ("selected", on), sticky="")
+            style.layout(name, [("Checkbutton.padding", {"sticky": "nsew", "children": [
+                (indicator, {"side": "left"}),
+                ("Checkbutton.focus", {"side": "left", "children": [
+                    ("Checkbutton.label", {"sticky": "w"}),
+                ]}),
+            ]})])
+            self.combo_skins[key] = name, faces
+        name = self.combo_skins[key][0]
+        style.configure(name, background=p.subtle, foreground=p.text, font=self.fonts["action"],
+                        focuscolor=p.accent, padding=(self.px(12), self.px(9)))
+        style.map(name, background=[("disabled", p.subtle), ("active", p.hover)],
+                  foreground=[("disabled", p.muted)])
+        for control in self.startup_switches:
+            control.configure(style=name)
+
+    def refresh_startup_switches(self):
+        enabled = self.startup_var.get()
+        self.startup_switches[0].configure(text=f"  登录 Windows 时启动 ClearMic    {'开启' if enabled else '关闭'}")
+        automatic = self.startup_meeting_var.get()
+        self.startup_switches[1].configure(
+            text=f"  登录启动后自动开启会议降噪    {'开启' if automatic else '关闭'}",
+            state="normal" if enabled else "disabled")
 
     def combobox(self, parent, **options):
         combo = ttk.Combobox(parent, state="readonly", **options)
@@ -830,10 +879,6 @@ class DesktopUI:
             self.paint_logo()
             self.place_widget(self.logo_label, side="left", spacing={"padx": (0, 10)})
         self.label(header, APP_NAME, "brand").pack(side="left")
-        separator = tk.Frame(header, bg=p.border_strong)
-        self.set_pixels(separator, width=1, height=18)
-        self.place_widget(separator, side="left", spacing={"padx": 12})
-        self.label(header, "语音工作台", "body", color=p.dim).pack(side="left")
         self.diag_btn = self.button(header, "性能诊断", self.show_diagnostics)
         self.diag_btn.pack(side="right")
         self.theme_btn = self.button(header, self.theme_caption(), self.toggle_theme, "link")
@@ -1050,6 +1095,17 @@ class DesktopUI:
         self.refresh_btn.pack(side="left")
         self.cable_btn = self.button(actions, "检查虚拟麦克风", self.cable_help, "link")
         pack(self.cable_btn, side="left", spacing={"padx": (6, 0)})
+        self.rule(devices, spacing={"pady": (12, 10)})
+        self.label(devices, "登录启动", "section").pack(anchor="w")
+        self.startup_switches = []
+        for variable in (self.startup_var, self.startup_meeting_var):
+            control = ttk.Checkbutton(devices, variable=variable, command=self.save_startup, takefocus=True)
+            control.bind("<Return>", lambda _, switch=control: switch.invoke())
+            pack(control, fill="x", spacing={"pady": (6, 0)})
+            self.startup_switches.append(control)
+        self.refresh_startup_switches()
+        pack(self.label(devices, "自动会议降噪需要先开启登录启动，并录入本人声音。", "small", color=p.dim),
+             anchor="w", spacing={"pady": (6, 0)})
 
         self.ptt_switch = ttk.Checkbutton(ptt, text="按住右 Ctrl 传声", variable=self.ptt_var,
                                           style="ClearMic.TCheckbutton", takefocus=True)

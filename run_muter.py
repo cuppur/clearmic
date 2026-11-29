@@ -65,6 +65,8 @@ if __name__ == "__main__":
     parser.add_argument("--snapshot-audio")
     parser.add_argument("--restore-audio")
     parser.add_argument("--check-cable", metavar="REPORT_LOG")
+    parser.add_argument("--login-start", action="store_true")
+    parser.add_argument("--auto-meeting", action="store_true")
     args = parser.parse_args()
     if args.check_cable:
         sys.exit(check_cable(args.check_cable))
@@ -79,4 +81,4 @@ if __name__ == "__main__":
     if args.self_check:
         sys.exit(self_check(args.self_check))
     from muter.app import main
-    main()
+    main(args.login_start, args.auto_meeting)

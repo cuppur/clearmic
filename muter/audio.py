@@ -251,6 +251,7 @@ class LiveAudio:
         self.monitor_only = monitor_only
         self.conference_output = conference_output
         self.monitor_original = threading.Event()
+        self.conference_original = threading.Event()
         self.input_callbacks = self.output_callbacks = 0
         self.last_input_callback = None
 
@@ -267,6 +268,12 @@ class LiveAudio:
             self.monitor_original.set()
         else:
             self.monitor_original.clear()
+
+    def set_conference_original(self, enabled):
+        if not self.conference_output or self.monitor_only:
+            raise ValueError("会议原声直通仅可用于虚拟会议麦克风。")
+        flag = self.conference_original
+        (flag.set if enabled else flag.clear)()
 
     def start(self):
         self.thread = threading.Thread(target=self._run, daemon=True, name="muter-audio")
@@ -459,7 +466,7 @@ class LiveAudio:
                 chunk_samples = SR * self.settings.chunk_ms // 1000
                 pending = np.zeros(0, np.float32)
                 permissions = PermissionTimeline()
-                comparison = HeadphoneComparison(SR) if self.monitor_only else None
+                comparison = HeadphoneComparison(SR) if self.monitor_only or self.conference_output else None
                 if self.cancel.is_set():
                     return
                 self.last_output_callback = time.monotonic()
@@ -474,7 +481,7 @@ class LiveAudio:
                             break
                         captured_at, x = captured[:2]
                         allowed = captured[2] if len(captured) > 2 else True
-                        requested_original = self.monitor_only and self.monitor_original.is_set()
+                        requested_original = (self.monitor_original if self.monitor_only else self.conference_original).is_set()
                         mode_changed = requested_original != original
                         if recovered:
                             # Clear model and resampler history as well as render
@@ -486,7 +493,8 @@ class LiveAudio:
                             clock = ClockController()
                             pending = np.zeros(0, np.float32)
                             permissions = PermissionTimeline()
-                            comparison = HeadphoneComparison(SR) if self.monitor_only else None
+                            if comparison is not None:
+                                comparison = HeadphoneComparison(SR)
                             self.buffer.clear()
                             self.starved_frames = 0
                             self.ready = False
@@ -495,7 +503,7 @@ class LiveAudio:
                             if recovered and started:
                                 self.events.put(("capture_recovered", "麦克风数据已恢复，降噪继续运行。"))
                         original = requested_original
-                        if mode_changed:
+                        if mode_changed and self.monitor_only:
                             logging.info("monitor_mode original=%s", original)
                             self.events.put(("monitor_mode", "实时试听：原声（不保存录音）。" if original else "实时试听：降噪后（不保存录音）。"))
                         if not started:

@@ -34,9 +34,19 @@ MODE_DESCRIPTIONS = {
 
 
 class App(DesktopUI, tk.Tk):
-    def __init__(self):
+    def __init__(self, login_start=False, auto_meeting=False):
         super().__init__()
         self.withdraw()
+        self.login_auto_pending = login_start and auto_meeting
+        self.login_start = login_start
+        from .startup import preferences
+        try:
+            startup, startup_meeting = preferences()
+        except OSError:
+            startup = startup_meeting = False
+            logging.exception("Could not read login startup preferences")
+        self.startup_var = tk.BooleanVar(value=startup)
+        self.startup_meeting_var = tk.BooleanVar(value=startup_meeting)
         DATA.mkdir(parents=True, exist_ok=True)
         from .diagnostics import configure
         configure(DATA)
@@ -46,6 +56,7 @@ class App(DesktopUI, tk.Tk):
         self.models = {"int8": self.model}
         self.route = RouteSession()
         self.conference_route = False
+        self.conference_started = False
         self.model_generation = 0
         self.model_threads = []
         self.poll_timer = None
@@ -103,7 +114,51 @@ class App(DesktopUI, tk.Tk):
         self.sync_controls()
         self.start_model_load()
 
-        self.deiconify()
+        if not login_start or (auto_meeting and self.voice is None):
+            self.deiconify()
+
+    def save_startup(self):
+        from .startup import preferences, save
+        enabled = self.startup_var.get()
+        automatic = enabled and self.startup_meeting_var.get()
+        try:
+            save(enabled, automatic)
+        except OSError:
+            logging.exception("Could not save login startup preferences")
+            try:
+                enabled, automatic = preferences()
+            except OSError:
+                enabled = automatic = False
+            messagebox.showerror("启动设置未保存", "Windows 未能保存登录启动设置。")
+        self.startup_var.set(enabled)
+        self.startup_meeting_var.set(automatic)
+        self.refresh_startup_switches()
+
+    def toggle_startup(self, automatic=False):
+        if automatic and not self.startup_var.get():
+            return
+        variable = self.startup_meeting_var if automatic else self.startup_var
+        variable.set(not variable.get())
+        self.save_startup()
+
+    def start_login_meeting(self, remaining=15):
+        if self.closed or self.busy or self.conference_route or not self.model_ready or self.voice is None:
+            return
+        try:
+            self.route.api.cable_capture()
+            self.route.api.cable_render()
+        except (RuntimeError, OSError):
+            ready = False
+        else:
+            self.refresh_devices()
+            ready = self.input_var.get() in self.inputs
+        if ready:
+            self.quick_start()
+        elif remaining:
+            self.after(2000, lambda: self.start_login_meeting(remaining - 1))
+        else:
+            self.status_var.set("自动会议降噪未开启。请连接麦克风，并检查虚拟音频设备后手动开启。")
+            self.show_window()
 
     def hide_to_tray(self):
         if self.closed:
@@ -141,7 +196,13 @@ class App(DesktopUI, tk.Tk):
             self.show_window()
 
     def toggle_conference(self):
-        if self.busy or self.conference_route:
+        if self.conference_started:
+            original = not self.live.conference_original.is_set()
+            self.live.set_conference_original(original)
+            self.status_var.set("已暂停传声，恢复后将使用所选声音。" if self.paused else
+                                "正在传送麦克风原声。" if original else "正在传送降噪后的声音。")
+            self.sync_controls()
+        elif self.busy or self.conference_route:
             self.stop()
         else:
             self.quick_start()
@@ -258,13 +319,16 @@ class App(DesktopUI, tk.Tk):
         can_capture = can_start and self.input_var.get() in self.inputs
         can_stop = (self.busy and not self.monitoring) or self.conference_route
         action = "停止会议降噪" if self.live or self.conference_route else "取消操作"
+        original = self.conference_started and self.live.conference_original.is_set()
+        if self.conference_started:
+            action = "开启降噪" if original else "关闭降噪 · 传原声"
         self.quick_btn.configure(state="normal" if can_capture or can_stop else "disabled",
                                  text=action if can_stop else "开启会议降噪")
         self.mode_hint.set(MODE_DESCRIPTIONS[self.quality_var.get()])
         self.voice_summary_var.set("已准备本人声音样本" if has_voice else "需要本人声音样本")
         if self.busy:
             badge = ("已暂停传声" if self.live and self.paused else "耳机试听" if self.monitoring else
-                     "会议净音中" if self.live and self.conference_route else
+                     ("原声直通" if original else "会议降噪中") if self.conference_started else
                      "正在录入" if self.job == "enroll" else "处理中")
         elif self.conference_route:
             badge = "已静音"
@@ -613,7 +677,8 @@ class App(DesktopUI, tk.Tk):
         self.paused = not self.paused
         if not self.paused:
             self.mute_btn.configure(text="暂停传声")
-            self.status_var.set("实时处理运行中。")
+            self.status_var.set("正在传送麦克风原声。" if self.conference_started and
+                                self.live.conference_original.is_set() else "实时处理运行中。")
         else:
             self.live.muted.set()
             self.mute_btn.configure(text="恢复传声")
@@ -623,6 +688,7 @@ class App(DesktopUI, tk.Tk):
     def stop(self):
         logging.info("stop_requested monitor=%s conference_route=%s", self.monitoring, self.conference_route)
         self.cancel.set()
+        self.conference_started = False
         if self.live:
             self.live.stop()
         if self.conference_route:
@@ -640,7 +706,7 @@ class App(DesktopUI, tk.Tk):
         try:
             self.route.api.cable_capture()
             self.route.api.cable_render()
-            messagebox.showinfo("组件已就绪", "虚拟麦克风已就绪。点击一键开启后自动配置；停止时恢复原来的录音设备。\n\nVB-CABLE由VB-Audio提供，是Donationware，欢迎支持：https://vb-audio.com/Cable/\n飞书应使用系统默认麦克风；应用内固定了其他设备时，Windows默认路由可能不会生效。")
+            messagebox.showinfo("组件已就绪", "Windows 已识别虚拟麦克风。开启会议降噪后，请在飞书直接选择 CABLE Output 作为麦克风，并选择实体耳机作为扬声器。")
         except RuntimeError as exc:
             if cable_driver_registered():
                 messagebox.showinfo("虚拟设备未就绪", str(exc))
@@ -690,6 +756,9 @@ class App(DesktopUI, tk.Tk):
                     if not self.busy:
                         self.status_var.set("请先录入本人声音。" if self.voice is None else "所选模式已就绪，可以开始会议降噪或实时试听。")
                     self.sync_controls()
+                    if getattr(self, "login_auto_pending", False):
+                        self.login_auto_pending = False
+                        self.start_login_meeting()
                 elif kind == "model_error":
                     if value[0] is not self.model or value[1] != self.model_generation:
                         continue
@@ -722,13 +791,7 @@ class App(DesktopUI, tk.Tk):
                     self.show_levels()
                     self.sync_controls()
                 elif kind == "live_started":
-                    if self.conference_route:
-                        try:
-                            self.route.begin()
-                        except Exception as exc:
-                            self.live.stop()
-                            self.status_var.set(f"会议路由失败，已静音：{exc}")
-                            continue
+                    self.conference_started = self.conference_route
                     logging.info("Live streams opened: %s", value)
                     self.status_var.set("实时处理运行中 · 仅输出处理结果。" + ("会议麦克风请选择 CABLE Output。" if "cable input" in self.output_var.get().lower() else "当前为本地耳机试听，尚未接入会议。"))
                     if self.monitoring:
@@ -736,7 +799,8 @@ class App(DesktopUI, tk.Tk):
                     elif self.ptt_var.get():
                         self.status_var.set("按住传声保护已启用：按住右 Ctrl 或按钮时传声，松开即静音。")
                     elif self.conference_route:
-                        self.status_var.set("会议降噪已开启：系统默认与通信麦克风已切换到降噪音频。飞书请使用“系统默认”。")
+                        self.status_var.set("飞书麦克风固定选 CABLE Output。关闭降噪后会继续传送原声。")
+                    self.sync_controls()
                 elif kind == "monitor_mode":
                     logging.info("%s: %s", kind, value)
                     self.status_var.set(value)
@@ -751,6 +815,7 @@ class App(DesktopUI, tk.Tk):
                     self.stats_var.set(f"推理 P95：{value['p95']:.1f} / {value['chunk_ms']} ms    输出缓冲：{value['buffer_ms']:.0f} ms    "
                         f"欠载：{value['underruns']}    时钟校正：{value['clock_ppm']:+.0f} ppm（非端到端延迟）")
                 elif kind == "live_stopped":
+                    self.conference_started = False
                     retry_output = (self.conference_route and self.live and self.live.cable_open_failed
                                     and self.retry_cable and not self.cancel.is_set())
                     if self.conference_route:
@@ -778,6 +843,8 @@ class App(DesktopUI, tk.Tk):
                     if retry_output and not self.conference_route:
                         self.status_var.set("正在刷新虚拟音频设备并重试…")
                         self.after(300, lambda: self.quick_start(retry_cable=False))
+                    elif value and self.login_start and not self.winfo_ismapped():
+                        self.show_window()
         except queue.Empty:
             pass
         if not self.closed:
@@ -815,19 +882,20 @@ class App(DesktopUI, tk.Tk):
                 self.destroy()
 
 
-def main():
+def main(login_start=False, auto_meeting=False):
     os.environ["HF_HUB_OFFLINE"] = "1"
     os.environ["HF_HUB_DISABLE_TELEMETRY"] = "1"
     enable_per_monitor_dpi()
     from .tray import TrayIcon, desktop_instance
     with desktop_instance() as primary:
         if primary:
-            app = App()
+            app = App(login_start, auto_meeting)
             try:
                 app.tray = TrayIcon(app)
                 app.sync_controls()
             except Exception:
                 logging.exception("Could not start ClearMic tray icon")
+                app.show_window()
             app.mainloop()
 
 

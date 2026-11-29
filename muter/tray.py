@@ -123,9 +123,11 @@ class TrayIcon:
         add(menu, "打开主界面", app.show_window)
         win32gui.SetMenuDefaultItem(menu, 0, True)
         win32gui.AppendMenu(menu, win32con.MF_SEPARATOR, 0, "")
-        meeting_title = "停止会议降噪" if app.conference_route else app.quick_btn.cget("text")
+        meeting_title = app.quick_btn.cget("text")
         add(menu, meeting_title, app.quick_btn.invoke, app.quick_btn.cget("state") != "disabled")
         add(menu, app.mute_btn.cget("text"), app.mute_btn.invoke, app.mute_btn.cget("state") != "disabled")
+        if app.conference_route:
+            add(menu, "断开会议麦克风", app.stop)
         modes = submenu("处理模式")
         for mode in app.modes:
             add(modes, mode, lambda mode=mode: app.choose_tray_mode(mode),
@@ -136,6 +138,11 @@ class TrayIcon:
         original = listening and app.live.monitor_original.is_set()
         add(monitor, "原声", app.raw_btn.invoke, listening, original)
         add(monitor, "降噪后", app.clean_btn.invoke, listening, listening and not original)
+        startup = submenu("登录启动")
+        launch_enabled = app.startup_var.get()
+        add(startup, "登录 Windows 时启动 ClearMic", app.toggle_startup, checked=launch_enabled)
+        add(startup, "登录启动后自动开启会议降噪", lambda: app.toggle_startup(automatic=True),
+            enabled=launch_enabled, checked=app.startup_meeting_var.get())
         advanced = submenu("高级")
         add(advanced, "设备与高级设置", app.show_settings)
         add(advanced, "刷新音频设备", app.refresh_btn.invoke, not app.busy)
