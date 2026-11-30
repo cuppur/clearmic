@@ -6,7 +6,7 @@ dist/
 models/
 artifacts/
 *.spec
-!ClearMic.spec
+!/desktop/installer/ClearMicEngine.spec
 vendor/
 *.lnk
 *.log
@@ -15,3 +15,7 @@ vendor/
 .env
 .env.*
 .pytest_cache/
+/desktop/node_modules/
+/desktop/local/
+/desktop/src-tauri/gen/
+/desktop/src-tauri/target/

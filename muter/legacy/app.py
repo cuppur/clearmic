@@ -17,21 +17,12 @@ import numpy as np
 import sounddevice as sd
 import soundfile as sf
 
-from .audio import DATA, PROFILE, ROOT, SR, LiveAudio, Model, dbfs, devices, load_voice, record, stream_config, write_json, windows_audio_thread
-from . import APP_NAME
-from .realtime import LiveSettings
+from ..audio import DATA, PROFILE, ROOT, SR, LiveAudio, Model, dbfs, devices, load_voice, record, stream_config, write_json, windows_audio_thread
+from .. import APP_NAME
+from ..realtime import LiveSettings
+from ..processing_modes import ISOLATION, FOCUS, STRONG, FULL_PRECISION, MODE_DESCRIPTIONS, model_for
 from .desktop_ui import DesktopUI
 from .window_dpi import enable_per_monitor_dpi
-
-ISOLATION, STRONG, FULL_PRECISION = "人声隔离", "加强人声隔离", "人声隔离 · FP32"
-FOCUS = "声纹复核（实验）"
-MODE_DESCRIPTIONS = {
-    ISOLATION: "用 VoxLock INT8 直接提取本人语音，适合日常会议。",
-    FOCUS: "对提取结果核对声纹，最多额外衰减约 6 dB，增加约 160 ms 前视。",
-    STRONG: "检测本人是否在讲话，停顿时最多额外衰减约 20 dB。增加约 160 ms 前视，轻声可能变轻。",
-    FULL_PRECISION: "用 VoxLock FP32 提取本人语音，供同一段录音对比，通常更耗 CPU。",
-}
-
 
 class App(DesktopUI, tk.Tk):
     def __init__(self, login_start=False, auto_meeting=False):
@@ -39,7 +30,7 @@ class App(DesktopUI, tk.Tk):
         self.withdraw()
         self.login_auto_pending = login_start and auto_meeting
         self.login_start = login_start
-        from .startup import preferences
+        from ..startup import preferences
         try:
             startup, startup_meeting = preferences()
         except OSError:
@@ -48,10 +39,10 @@ class App(DesktopUI, tk.Tk):
         self.startup_var = tk.BooleanVar(value=startup)
         self.startup_meeting_var = tk.BooleanVar(value=startup_meeting)
         DATA.mkdir(parents=True, exist_ok=True)
-        from .diagnostics import configure
+        from ..diagnostics import configure
         configure(DATA)
         self.events = queue.Queue()
-        from .routing import RouteSession
+        from ..routing import RouteSession
         self.model = Model("int8", threads=min(4, os.cpu_count() or 1))
         self.models = {"int8": self.model}
         self.route = RouteSession()
@@ -118,12 +109,12 @@ class App(DesktopUI, tk.Tk):
             self.deiconify()
 
     def save_startup(self):
-        from .startup import preferences, save
+        from ..startup import preferences, save
         enabled = self.startup_var.get()
         automatic = enabled and self.startup_meeting_var.get()
         try:
             save(enabled, automatic)
-        except OSError:
+        except (OSError, ValueError):
             logging.exception("Could not save login startup preferences")
             try:
                 enabled, automatic = preferences()
@@ -212,7 +203,7 @@ class App(DesktopUI, tk.Tk):
             return
         try:
             previous_in, previous_out = self.input_var.get(), self.output_var.get()
-            from .device_policy import virtual
+            from ..device_policy import virtual
             ins, outs, defaults = devices(refresh=True)
             ins = [(i,d) for i,d in ins if not virtual(d['name'])]
             self.inputs = {f"{i}  ·  {d['name']}": i for i, d in ins}
@@ -289,17 +280,7 @@ class App(DesktopUI, tk.Tk):
                 "稳健 · 160 ms 缓冲": LiveSettings(160, 40)}[self.latency_var.get()]
 
     def change_model(self, _=None):
-        mode = self.quality_var.get()
-        precision = "fp32" if mode == FULL_PRECISION else "int8"
-        if precision not in self.models:
-            self.models[precision] = Model(precision, threads=min(4, os.cpu_count() or 1))
-        self.model = self.models[precision]
-        if mode == STRONG:
-            from .pipeline import GuardedModel
-            self.model = GuardedModel(self.model, smooth=True)
-        elif mode == FOCUS:
-            from .speaker_filter import SpeakerFilterModel
-            self.model = SpeakerFilterModel(self.model)
+        self.model = model_for(self.quality_var.get(), self.models)
         self.model_ready = False
         self.status_var.set("正在准备所选处理模式…")
         self.sync_controls()
@@ -511,7 +492,7 @@ class App(DesktopUI, tk.Tk):
         @windows_audio_thread()
         def work():
             x, rate = sf.read(path, dtype="float32", always_2d=True)
-            from .device_policy import choose
+            from ..device_policy import choose
             _, outputs, defaults = devices(refresh=True)
             default = choose(outputs, defaults[1])
             self.events.put(("status", "正在通过实体播放设备播放原声…" if filename == "original.wav" else "正在通过实体播放设备播放处理后的声音…"))
@@ -535,7 +516,7 @@ class App(DesktopUI, tk.Tk):
         self.set_monitor()
 
     def export_diagnostics(self):
-        from .diagnostics import export_bundle
+        from ..diagnostics import export_bundle
         try:
             path = export_bundle(DATA)
             self.status_var.set(f"诊断包已导出：{path.name}（不含录音）")
@@ -564,7 +545,7 @@ class App(DesktopUI, tk.Tk):
                 self.route.restore()
                 self.conference_route = False
             self.refresh_devices()
-            from .device_policy import choose_monitor
+            from ..device_policy import choose_monitor
             input_name = self.input_var.get()
             candidates = [(i, {"name": label}) for label, i in self.outputs.items()]
             output = choose_monitor(candidates, input_name)
@@ -624,7 +605,7 @@ class App(DesktopUI, tk.Tk):
             self.route.api.cable_capture()
             self.route.api.cable_render()
         except RuntimeError as exc:
-            from .routing import cable_driver_registered, install_driver
+            from ..routing import cable_driver_registered, install_driver
             if cable_driver_registered():
                 self.status_var.set(str(exc))
                 return
@@ -639,7 +620,7 @@ class App(DesktopUI, tk.Tk):
         if self.input_var.get() not in self.inputs:
             self.status_var.set("未找到可用的实体麦克风，请连接麦克风后刷新设备。")
             return
-        from .device_policy import base_cable
+        from ..device_policy import base_cable
         output = next((label for label in self.outputs if base_cable(label.partition("  ·  ")[2], "render")), None)
         if output:
             self.output_var.set(output)
@@ -663,7 +644,7 @@ class App(DesktopUI, tk.Tk):
             return
         # Refresh PortAudio only while no streams are open after driver installation.
         if not self.busy:
-            from .routing import finish_driver_install
+            from ..routing import finish_driver_install
             finish_driver_install()
             if resume:
                 self.quick_start()
@@ -702,7 +683,7 @@ class App(DesktopUI, tk.Tk):
         self.stop_btn.configure(state="disabled")
 
     def cable_help(self):
-        from .routing import cable_driver_registered, install_driver
+        from ..routing import cable_driver_registered, install_driver
         try:
             self.route.api.cable_capture()
             self.route.api.cable_render()

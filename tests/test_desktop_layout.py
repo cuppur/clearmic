@@ -1,7 +1,7 @@
 import unittest
 
-from muter.desktop_ui import CLOSING_MARKS, wrap_text
-from muter.window_dpi import DEFAULT_SIZE, MINIMUM_SIZE, fit_window
+from muter.legacy.desktop_ui import CLOSING_MARKS, wrap_text
+from muter.legacy.window_dpi import DEFAULT_SIZE, MINIMUM_SIZE, fit_window
 
 
 class CharacterFont:

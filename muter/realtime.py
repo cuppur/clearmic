@@ -1,9 +1,45 @@
 """Bounded audio storage and a slow device-clock servo (no speaker decisions)."""
 from dataclasses import dataclass
+from collections import deque
 import math
 import threading
 
 import numpy as np
+
+
+ENVELOPE_MS = 25
+ENVELOPE_POINTS = 160
+
+
+class PeakEnvelope:
+    """Bounded 4-second history of signal peaks, with no retained audio."""
+
+    def __init__(self, rate):
+        self.window = max(1, round(rate * ENVELOPE_MS / 1000))
+        self.remaining = self.window
+        self.peak = 0.0
+        self.points = deque(maxlen=ENVELOPE_POINTS)
+        self.completed = 0
+
+    def push(self, samples):
+        offset = 0
+        while offset < len(samples):
+            count = min(self.remaining, len(samples) - offset)
+            block = samples[offset:offset + count]
+            peak = float(max(abs(block.min()), abs(block.max())))
+            if math.isfinite(peak):
+                self.peak = max(self.peak, peak)
+            self.remaining -= count
+            offset += count
+            if not self.remaining:
+                self.completed += 1
+                self.points.append((self.completed, round(min(1.0, self.peak) * 10000)))
+                self.peak = 0.0
+                self.remaining = self.window
+
+    def snapshot(self):
+        points = self.points.copy()
+        return {"end": points[-1][0] if points else 0, "peaks": [peak for _, peak in points]}
 
 
 @dataclass(frozen=True)

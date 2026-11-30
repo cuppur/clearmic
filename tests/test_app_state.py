@@ -8,7 +8,7 @@ from unittest.mock import Mock, patch
 
 import numpy as np
 
-from muter.app import App, FOCUS, FULL_PRECISION, ISOLATION, MODE_DESCRIPTIONS, STRONG
+from muter.legacy.app import App, FOCUS, FULL_PRECISION, ISOLATION, MODE_DESCRIPTIONS, STRONG
 from muter.audio import LiveAudio
 from muter.realtime import AudioBuffer
 
@@ -38,7 +38,7 @@ def fake_app():
 class AppGenerationTests(unittest.TestCase):
     def test_restore_comparison_skips_damaged_latest_and_reads_legacy_metrics(self):
         app = SimpleNamespace(last_test=None, test_var=Value(), comparison_summary=App.comparison_summary)
-        with TemporaryDirectory() as directory, patch("muter.app.DATA", Path(directory)):
+        with TemporaryDirectory() as directory, patch("muter.legacy.app.DATA", Path(directory)):
             for name, metrics in (("20250101", '{"audio_seconds":12,"backend":"voxlock"}'),
                                   ("20250102", "{")):
                 folder = Path(directory, "tests", name)
@@ -86,7 +86,7 @@ class AppGenerationTests(unittest.TestCase):
                     generation = 4 if same_model else 5
                     payload = (source, generation, .1 if kind == "model_ready" else "old model failed")
                     app.events.put((kind, payload))
-                    with patch("muter.app.messagebox.showerror") as modal:
+                    with patch("muter.legacy.app.messagebox.showerror") as modal:
                         App.poll(app)
                     self.assertFalse(app.model_ready)
                     self.assertEqual(app.status_var.get(), "unchanged")
@@ -96,7 +96,7 @@ class AppGenerationTests(unittest.TestCase):
     def test_current_ready_updates_state_without_modal(self):
         app = fake_app()
         app.events.put(("model_ready", (app.model, app.model_generation, .1)))
-        with patch("muter.app.messagebox.showerror") as modal:
+        with patch("muter.legacy.app.messagebox.showerror") as modal:
             App.poll(app)
         self.assertTrue(app.model_ready)
         app.sync_controls.assert_called_once()
@@ -106,7 +106,7 @@ class AppGenerationTests(unittest.TestCase):
         app = fake_app()
         app.model_ready = True
         app.events.put(("model_error", (app.model, app.model_generation, "模型不可用")))
-        with patch("muter.app.messagebox.showerror") as modal:
+        with patch("muter.legacy.app.messagebox.showerror") as modal:
             App.poll(app)
         self.assertFalse(app.model_ready)
         self.assertEqual(app.status_var.get(), "模型不可用")
@@ -116,7 +116,7 @@ class AppGenerationTests(unittest.TestCase):
     def test_ready_model_prompts_for_voice_enrollment(self):
         app = fake_app()
         app.events.put(("model_ready", (app.model, app.model_generation, .1)))
-        with patch("muter.app.messagebox.showerror"):
+        with patch("muter.legacy.app.messagebox.showerror"):
             App.poll(app)
         self.assertEqual(app.status_var.get(), "请先录入本人声音。")
 

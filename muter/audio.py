@@ -16,7 +16,7 @@ import numpy as np
 import sounddevice as sd
 import soundfile as sf
 import soxr
-from .realtime import AudioBuffer, ClockController, HeadphoneComparison, LiveSettings, PermissionTimeline
+from .realtime import AudioBuffer, ClockController, HeadphoneComparison, LiveSettings, PeakEnvelope, PermissionTimeline
 
 SR = 16000
 ROOT = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent.parent
@@ -229,7 +229,7 @@ def record(index, seconds, cancel, tick=None, native=False):
 class LiveAudio:
     """Conference output fails closed; original A/B audio is headphone-only."""
     def __init__(self, model, voice, input_device, output_device, events, settings=None, transmit_allowed=None,
-                 monitor_only=False, conference_output=False):
+                 monitor_only=False, conference_output=False, envelopes=False):
         self.settings = settings or LiveSettings()
         self.model, self.voice = model, voice
         self.input_device, self.output_device = input_device, output_device
@@ -254,6 +254,8 @@ class LiveAudio:
         self.conference_original = threading.Event()
         self.input_callbacks = self.output_callbacks = 0
         self.last_input_callback = None
+        self.envelopes = envelopes
+        self.input_envelope = self.output_envelope = None
 
     def _warming_output(self, data, frames, timing, status):
         if not self.output_configured:
@@ -312,6 +314,8 @@ class LiveAudio:
         self._render(data, frames, timing, status)
         # Meter the rendered mono signal, after muting, buffering and underruns.
         self.peak_out = dbfs(data[:, 0])
+        if self.output_envelope is not None:
+            self.output_envelope.push(data[:, 0])
 
     def _render(self, data, frames, timing, status):
         self.output_callbacks += 1
@@ -451,6 +455,9 @@ class LiveAudio:
                 if opened is None or self.cancel.is_set():
                     return
                 output, self.output_rate = opened
+                if self.envelopes:
+                    self.input_envelope = PeakEnvelope(in_rate)
+                    self.output_envelope = PeakEnvelope(self.output_rate)
                 down = soxr.ResampleStream(in_rate, SR, 1, dtype="float32", quality="LQ") if in_rate != SR else None
                 # Variable-rate output resampling gradually tracks independent device clocks.
                 up = soxr.ResampleStream(SR * 1.002, self.output_rate, 1, dtype="float32", quality="LQ", vr=True)
@@ -515,6 +522,8 @@ class LiveAudio:
                             raise RuntimeError("音频处理延迟过高，已停止并静音。请使用均衡模式或更大的缓冲。")
                         if not np.isfinite(x).all():
                             raise RuntimeError("麦克风音频异常，已停止并静音。")
+                        if self.input_envelope is not None:
+                            self.input_envelope.push(x)
                         if self.last_output_callback and time.monotonic() - self.last_output_callback > .25:
                             raise RuntimeError("输出设备没有持续接收音频。蓝牙耳机请改选 Stereo 立体声通道，或切换输出设备。")
                         if not allowed:
@@ -544,11 +553,15 @@ class LiveAudio:
                         if not output.active:
                             raise RuntimeError("输出设备已断开，已停止并静音。")
                         if time.monotonic() - last_event >= .15:
-                            self.events.put(("meters", {"input": self.peak_in, "output": self.peak_out,
+                            meters = {"input": self.peak_in, "output": self.peak_out,
                                 "p95": float(np.percentile(self.times, 95)) if self.times else 0,
                                 "buffer_ms": self.buffer.size / self.output_rate * 1000, "underruns": self.underruns,
                                 "clock_ppm": self.ratio_adjustment * 1e6, "chunk_ms": block_ms,
-                                "input_age_ms": (time.monotonic() - captured_at) * 1000}))
+                                "input_age_ms": (time.monotonic() - captured_at) * 1000}
+                            if self.envelopes:
+                                meters["inputEnvelope"] = self.input_envelope.snapshot()
+                                meters["outputEnvelope"] = self.output_envelope.snapshot()
+                            self.events.put(("meters", meters))
                             last_event = time.monotonic()
                         if time.monotonic() - last_log >= 10:
                             logging.info("audio_health input_callbacks=%s output_callbacks=%s queue=%s "

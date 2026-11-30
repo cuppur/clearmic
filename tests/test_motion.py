@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import patch
 
-from muter.motion import MotionController, mix_color, system_animations_enabled
+from muter.legacy.motion import MotionController, mix_color, system_animations_enabled
 
 
 class FakeRoot:
@@ -115,11 +115,11 @@ class MotionTests(unittest.TestCase):
                 self.motion.tween("hover", duration, lambda _: None, start, end)
 
     def test_default_preference_is_read_without_overriding_explicit_setting(self):
-        with patch("muter.motion.system_animations_enabled", return_value=False) as read:
+        with patch("muter.legacy.motion.system_animations_enabled", return_value=False) as read:
             self.assertFalse(MotionController(self.root).enabled)
             self.assertTrue(MotionController(self.root, enabled=True).enabled)
             self.assertEqual(read.call_count, 1)
-        with patch("muter.motion.sys.platform", "linux"):
+        with patch("muter.legacy.motion.sys.platform", "linux"):
             self.assertTrue(system_animations_enabled())
 
 

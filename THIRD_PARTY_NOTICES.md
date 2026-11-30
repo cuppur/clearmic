@@ -1,9 +1,9 @@
 # Third-party components
 
 ClearMic uses the following upstream projects. Original copyright,
-license, attribution and notices remain applicable. The packaged `licenses/`
+license, attribution and notices remain applicable. The packaged `engine/licenses/`
 directory contains discovered license/notice files from the build environment;
-`build-environment.txt` records installed distribution versions.
+`engine/build-environment.txt` records installed distribution versions.
 
 - VoxLock 1.3.0, Arbaz Siddiqui: https://github.com/arbazsiddiqui/voxlock
   Code: Apache-2.0. Released model card declares Apache-2.0.
@@ -20,7 +20,9 @@ directory contains discovered license/notice files from the build environment;
   The soundfile binary wheel's bundled library and notices are retained.
 - python-soxr / libsoxr: https://github.com/dofuuz/python-soxr
   and https://sourceforge.net/projects/soxr/ (BSD and LGPL component terms).
-- CPython and Tcl/Tk runtime: Python Software Foundation and upstream Tcl/Tk licenses.
+- CPython runtime: Python Software Foundation license.
+- Microsoft Edge WebView2 Runtime and Visual C++ Redistributable are included as
+  Microsoft-signed offline installers under their original terms.
 - pywin32: https://github.com/mhammond/pywin32 (see bundled license).
 - PyInstaller bootloader: https://github.com/pyinstaller/pyinstaller
   (GPL with the upstream distribution exception).

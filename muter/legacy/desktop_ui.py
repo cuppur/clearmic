@@ -13,7 +13,7 @@ import tkinter as tk
 import tkinter.font as tkfont
 from tkinter import messagebox, ttk
 
-from . import APP_NAME, __version__
+from .. import APP_NAME, __version__
 from .motion import MotionController, mix_color
 from .window_dpi import DEFAULT_SIZE, fit_window, frame_size, top_level_handle, window_display
 
@@ -61,9 +61,9 @@ PALETTES = {
         listen="#86e1c7", listen_soft="#1d403d", emerald="#80dec3", amber="#ffbc75",
     ),
     "light": Palette(
-        bg="#eaf0f3", card="#ffffff", subtle="#f1f5f7", hover="#dfeaf0",
-        text="#172d3a", dim="#374f5e", muted="#526b79", border="#cddbe2", border_strong="#9db2bc",
-        accent="#145e85", accent_hover="#104c6b", on_accent="#ffffff", accent_soft="#ddecf4",
+        bg="#f5f1ea", card="#fcfaf6", subtle="#f8f4ee", hover="#f3eee6",
+        text="#292a27", dim="#4d4a41", muted="#655d51", border="#e7dfd2", border_strong="#9b8f7f",
+        accent="#245fc4", accent_hover="#1c4d9f", on_accent="#fffaf2", accent_soft="#e7edf9",
         hero="#143b53", hero_text="#f5faff", hero_sub="#d0e4ef", hero_border="#234a63",
         hero_button="#b1e8fc", hero_button_text="#102f41",
         listen="#09614e", listen_soft="#def3ec", emerald="#167461", amber="#935311",
@@ -296,7 +296,7 @@ class DesktopUI:
         self.appearance_path = appearance_path
         self.theme = self.load_theme()
         self.palette = PALETTES[self.theme]
-        self.title(f"{APP_NAME} · 会议语音净化 v{DISPLAY_VERSION}")
+        self.title(APP_NAME)
         self.configure(bg=self.palette.bg)
         self.display = window_display()
         self.ui_scale, minimum, outer_size = fit_window(*self.display)
@@ -387,7 +387,7 @@ class DesktopUI:
         return "dark"
 
     def toggle_theme(self):
-        from .routing import atomic_json
+        from ..routing import atomic_json
 
         self.theme = "dark" if self.theme == "light" else "light"
         self.palette = PALETTES[self.theme]
@@ -872,7 +872,7 @@ class DesktopUI:
         header = tk.Frame(body, bg=p.bg)
         header.pack(fill="x")
         self.logo_label = self.label(header)
-        icon_path = Path(__file__).parent / "assets" / "muter.png"
+        icon_path = Path(__file__).resolve().parents[1] / "assets" / "muter.png"
         self.original_icon = tk.PhotoImage(file=icon_path) if icon_path.is_file() else None
         if self.original_icon:
             self.iconphoto(True, self.original_icon)

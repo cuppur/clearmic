@@ -1,0 +1,18 @@
+{
+  "productName": "ClearMic",
+  "version": "0.8.0",
+  "identifier": "io.github.cuppur.clearmic.preview",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "beforeBuildCommand": "npm run build",
+    "devUrl": "http://127.0.0.1:1420",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [{ "label": "main", "title": "ClearMic", "width": 1180, "height": 780, "minWidth": 760, "minHeight": 600, "visible": false }],
+    "security": {
+      "csp": "default-src 'self'; img-src 'self' data:; style-src 'self'; connect-src ipc: http://ipc.localhost"
+    }
+  },
+  "bundle": { "active": false, "icon": ["../../muter/assets/muter.ico"] }
+}

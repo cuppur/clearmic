@@ -11,7 +11,7 @@ import win32event
 import win32gui
 import winerror
 
-from . import APP_NAME
+from .. import APP_NAME
 
 # Preserve the single-instance identity across upgrades from Muter.
 WINDOW_CLASS = "Muter.NotificationArea"
@@ -58,7 +58,7 @@ class TrayIcon:
             self.atom = win32gui.RegisterClass(window_class)
             self.hwnd = win32gui.CreateWindow(WINDOW_CLASS, f"{APP_NAME} tray", win32con.WS_POPUP,
                                               0, 0, 0, 0, 0, 0, self.instance, None)
-            icon_path = Path(__file__).parent / "assets" / "muter.ico"
+            icon_path = Path(__file__).resolve().parents[1] / "assets" / "muter.ico"
             self.icon = win32gui.LoadImage(0, str(icon_path), win32con.IMAGE_ICON,
                                           win32api.GetSystemMetrics(win32con.SM_CXSMICON),
                                           win32api.GetSystemMetrics(win32con.SM_CYSMICON),
